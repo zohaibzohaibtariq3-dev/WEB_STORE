@@ -30,4 +30,4 @@ def test_money_columns_are_numeric_not_float():
         for col in table.columns:
             assert not isinstance(col.type, Float), f"{table.name}.{col.name} uses float"
     assert isinstance(Base.metadata.tables["products"].c.price.type, Numeric)
-    assert isinstance(Base.metadata.tables["orders"].c.total_amount.type, Numeric)
+    assert isinstance(Base.metadata.tables["orders"].c.total.type, Numeric)

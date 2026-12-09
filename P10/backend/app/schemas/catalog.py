@@ -234,3 +234,16 @@ class ProductOut(ProductListItem):
     brand: Optional[BrandBrief]
     images: list[ImageOut]
     variants: list[VariantOut]
+
+
+class DressStyleRead(ORM):
+    id: int
+    name: str
+    slug: str
+
+
+# Backwards-compatible aliases used by app.schemas.product
+CategoryRead = CategoryOut
+BrandRead = BrandOut
+ColorRead = ColorOut
+SizeRead = SizeOut
