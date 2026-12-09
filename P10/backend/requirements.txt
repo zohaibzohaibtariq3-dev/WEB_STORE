@@ -1,0 +1,26 @@
+# --- Core (Phase 1) ---
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+pydantic-settings==2.7.0
+email-validator==2.2.0
+python-multipart==0.0.20
+
+# --- Database ---
+SQLAlchemy==2.0.36
+psycopg[binary]==3.2.3
+alembic==1.14.0
+
+# --- Security ---
+PyJWT==2.10.1
+pwdlib[argon2]==0.2.1
+
+# --- Testing ---
+pytest==8.3.4
+httpx==0.28.1
+
+# --- Phase 3: auth, countries, uploads, email tests ---
+pycountry==26.2.16
+phonenumbers==9.0.45
+cloudinary==1.47.0
+aiosmtpd==1.4.6
