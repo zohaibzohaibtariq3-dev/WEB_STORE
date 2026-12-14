@@ -5,7 +5,8 @@ from app.emails.sender import Email, send_email
 from app.middleware.rate_limit import client_ip, rate_limit
 from app.schemas.auth import (ForgotPasswordRequest, LoginRequest, RefreshRequest, RegisterRequest,
                               RegisterResponse, ResendVerificationRequest, ResetPasswordRequest,
-                              TokenResponse, VerifyEmailRequest, VerifyResetTokenRequest)
+                              TokenResponse, VerifyEmailRequest, VerifyResetOtpRequest,
+                              VerifyResetOtpResponse, VerifyResetTokenRequest)
 from app.schemas.common import ErrorResponse, MessageResponse
 from app.schemas.user import UserRead
 from app.services import auth_service
@@ -84,18 +85,26 @@ def me(user: CurrentUser):
 
 @router.post("/forgot-password", response_model=MessageResponse, responses={429: {"model": ErrorResponse}},
              dependencies=[Depends(rate_limit("forgot-password", 10, 3600))],
-             summary="Email a password reset link",
-             description="Always returns the same response. Calling it again resends the link (60 s cooldown).")
+             summary="Email a 6-digit password reset OTP",
+             description="Always returns the same response. Calling it again resends a new OTP (60 s cooldown).")
 def forgot_password(data: ForgotPasswordRequest, db: DBSession, background: BackgroundTasks):
     outbox: list[Email] = []
     auth_service.forgot_password(db, data.email, outbox)
     _enqueue(background, outbox)
-    return MessageResponse(message="If an account exists for that email, a reset link has been sent.")
+    return MessageResponse(message="If an account exists for that email, a verification code has been sent.")
+
+
+@router.post("/verify-reset-otp", response_model=VerifyResetOtpResponse, responses=ERR,
+             dependencies=[Depends(rate_limit("verify-reset-otp", 20, 900))],
+             summary="Verify the 6-digit password reset OTP")
+def verify_reset_otp(data: VerifyResetOtpRequest, db: DBSession):
+    reset_token = auth_service.verify_reset_otp(db, data.email, data.otp)
+    return VerifyResetOtpResponse(message="Verification code verified.", reset_token=reset_token)
 
 
 @router.post("/verify-reset-token", response_model=MessageResponse, responses={400: {"model": ErrorResponse}},
              dependencies=[Depends(rate_limit("verify-reset-token", 30, 900))],
-             summary="Check that a reset token is valid")
+             summary="Check that a reset authorization token is valid")
 def verify_reset_token(data: VerifyResetTokenRequest, db: DBSession):
     auth_service.verify_reset_token(db, data.token)
     return MessageResponse(message="Token is valid")

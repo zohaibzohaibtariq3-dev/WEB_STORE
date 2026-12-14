@@ -196,25 +196,59 @@ def logout_all(db: Session, user: User) -> None:
 
 # ---------------------------------------------------------------- password reset
 def forgot_password(db: Session, email: str, outbox: list[Email]) -> None:
-    """Always succeeds from the caller's view (no account enumeration)."""
-    check_rate_limit(f"forgot:email:{email.lower()}", 5, 3600)
-    user = user_repo.get_by_email(db, email)
+    """Issue a 6-digit password reset OTP (5 min expiry). Always succeeds from caller's view."""
+    normalized_email = email.lower()
+    check_rate_limit(f"forgot:email:{normalized_email}", 5, 3600)
+    user = user_repo.get_by_email(db, normalized_email)
     if user is None or not user.is_active or not user.is_email_verified:
         return
     last = token_repo.latest_reset_token(db, user.id)
     if last and (_now() - _aware(last.created_at)).total_seconds() < settings.EMAIL_RESEND_COOLDOWN_SECONDS:
         return
     token_repo.invalidate_reset_tokens(db, user.id)
-    raw = generate_secure_token(32)
-    db.add(PasswordResetToken(user_id=user.id, token_hash=hash_token(raw),
-                              expires_at=_now() + timedelta(minutes=settings.PASSWORD_RESET_EXPIRE_MINUTES)))
-    outbox.append(templates.password_reset_email(user.email, _name(user), raw, settings.PASSWORD_RESET_EXPIRE_MINUTES))
+    otp = generate_otp(6)
+    otp_minutes = settings.PASSWORD_RESET_OTP_EXPIRE_MINUTES
+    db.add(PasswordResetToken(
+        user_id=user.id,
+        token_hash=hash_token(f"reset-otp:{user.id}:{otp}"),
+        attempts=0,
+        expires_at=_now() + timedelta(minutes=otp_minutes),
+    ))
+    outbox.append(templates.password_reset_email(user.email, _name(user), otp, otp_minutes))
     db.commit()
 
 
+def verify_reset_otp(db: Session, email: str, otp: str) -> str:
+    """Verify a 6-digit password reset OTP and issue a single-use reset authorization token."""
+    normalized_email = email.lower()
+    check_rate_limit(f"verify:reset-otp:{normalized_email}", 10, 900)
+    bad = AppError(INVALID_CODE, code="invalid_code", status_code=400)
+    user = user_repo.get_by_email(db, normalized_email)
+    if user is None or not user.is_active or not user.is_email_verified:
+        raise bad
+    token = token_repo.latest_active_reset_otp(db, user.id)
+    if token is None or _aware(token.expires_at) <= _now() or token.attempts >= settings.OTP_MAX_ATTEMPTS:
+        raise bad
+    if not constant_time_equal(token.token_hash, hash_token(f"reset-otp:{user.id}:{otp}")):
+        token.attempts += 1
+        db.commit()
+        raise bad
+    raw_reset_token = generate_secure_token(32)
+    token.verified_at = _now()
+    token.reset_token_hash = hash_token(raw_reset_token)
+    token.expires_at = _now() + timedelta(minutes=15)
+    db.commit()
+    return raw_reset_token
+
+
 def _valid_reset_token(db: Session, raw: str) -> PasswordResetToken:
-    token = token_repo.get_reset_by_hash(db, hash_token(raw))
-    if token is None or token.used_at is not None or _aware(token.expires_at) <= _now():
+    token = token_repo.get_reset_by_reset_token_hash(db, hash_token(raw))
+    if (
+        token is None
+        or token.verified_at is None
+        or token.used_at is not None
+        or _aware(token.expires_at) <= _now()
+    ):
         raise AppError(INVALID_RESET, code="invalid_token", status_code=400)
     return token
 

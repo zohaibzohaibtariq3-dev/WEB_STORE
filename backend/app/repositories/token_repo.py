@@ -35,9 +35,21 @@ def get_reset_by_hash(db: Session, token_hash: str) -> PasswordResetToken | None
     return db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash))
 
 
+def get_reset_by_reset_token_hash(db: Session, reset_token_hash: str) -> PasswordResetToken | None:
+    return db.scalar(select(PasswordResetToken).where(PasswordResetToken.reset_token_hash == reset_token_hash))
+
+
 def latest_reset_token(db: Session, user_id: int) -> PasswordResetToken | None:
     return db.scalar(select(PasswordResetToken).where(PasswordResetToken.user_id == user_id)
                      .order_by(PasswordResetToken.id.desc()).limit(1))
+
+
+def latest_active_reset_otp(db: Session, user_id: int) -> PasswordResetToken | None:
+    return db.scalar(select(PasswordResetToken).where(
+        PasswordResetToken.user_id == user_id,
+        PasswordResetToken.used_at.is_(None),
+        PasswordResetToken.verified_at.is_(None),
+    ).order_by(PasswordResetToken.id.desc()).limit(1))
 
 
 def invalidate_reset_tokens(db: Session, user_id: int) -> None:

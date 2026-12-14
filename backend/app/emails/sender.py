@@ -1,12 +1,10 @@
 """Email delivery. SMTP in real deployments; console logging only for local development."""
 import logging
-import smtplib
-import ssl
 from dataclasses import dataclass, field
-from email.message import EmailMessage as MIMEMessage
 from typing import Protocol
 
 from app.core.config import settings
+from app.emails.smtp_service import send_smtp_email_or_raise
 
 logger = logging.getLogger("app.email")
 
@@ -25,23 +23,12 @@ class EmailSender(Protocol):
 
 class SMTPSender:
     def send(self, message: Email) -> None:
-        mime = MIMEMessage()
-        mime["From"] = settings.EMAIL_FROM
-        mime["To"] = message.to
-        mime["Subject"] = message.subject
-        mime.set_content(message.text)
-        mime.add_alternative(message.html, subtype="html")
-        if settings.SMTP_USE_SSL:
-            server: smtplib.SMTP = smtplib.SMTP_SSL(
-                settings.SMTP_HOST, settings.SMTP_PORT, timeout=15, context=ssl.create_default_context())
-        else:
-            server = smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15)
-        with server:
-            if settings.SMTP_STARTTLS and not settings.SMTP_USE_SSL:
-                server.starttls(context=ssl.create_default_context())
-            if settings.SMTP_USERNAME:
-                server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD or "")
-            server.send_message(mime)
+        send_smtp_email_or_raise(
+            to_email=message.to,
+            subject=message.subject,
+            text_body=message.text,
+            html_body=message.html,
+        )
 
 
 class ConsoleSender:

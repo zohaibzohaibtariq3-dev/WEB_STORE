@@ -1,3 +1,5 @@
+
+
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -6,6 +8,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
+from app.core.database import engine
+from app.core.permissions import require_admin
+from app.infra import setup_infra
 from app.middleware.request_context import RequestContextMiddleware
 from app.routers import api_router
 from app.schemas.common import ErrorResponse
@@ -32,6 +37,10 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
         responses={422: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
     )
+
+    # Infrastructure: monitoring, rate limiting and admin dashboard APIs
+    setup_infra(app, admin_dependency=require_admin, engine=engine)
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins_list,

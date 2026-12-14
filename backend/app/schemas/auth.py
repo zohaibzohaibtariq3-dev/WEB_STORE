@@ -1,11 +1,10 @@
 import re
 from typing import Annotated
 
-from pydantic import EmailStr, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.models.enums import AccountType
 from app.schemas.base import StrictRequest
-from pydantic import BaseModel
 
 PHONE_RE = re.compile(r"^\+?[0-9][0-9\s\-()]{6,19}$")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.]{3,30}$")
@@ -71,9 +70,19 @@ class VerifyEmailRequest(StrictRequest):
     email: EmailStr
     code: str = Field(pattern=r"^\d{6}$")
 
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, v: str) -> str:
+        return v.lower()
+
 
 class ResendVerificationRequest(StrictRequest):
     email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, v: str) -> str:
+        return v.lower()
 
 
 class LoginRequest(StrictRequest):
@@ -95,13 +104,37 @@ class TokenResponse(BaseModel):
 class ForgotPasswordRequest(StrictRequest):
     email: EmailStr
 
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, v: str) -> str:
+        return v.lower()
+
+
+class VerifyResetOtpRequest(StrictRequest):
+    email: EmailStr
+    otp: str = Field(pattern=r"^\d{6}$")
+
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, v: str) -> str:
+        return v.lower()
+
+
+class VerifyResetOtpResponse(BaseModel):
+    message: str
+    reset_token: str
+
 
 class VerifyResetTokenRequest(StrictRequest):
     token: str
 
 
 class ResetPasswordRequest(StrictRequest):
-    token: str
+    token: str = Field(
+        min_length=16,
+        max_length=256,
+        validation_alias=AliasChoices("reset_token", "token"),
+    )
     new_password: Password
     confirm_password: str
 

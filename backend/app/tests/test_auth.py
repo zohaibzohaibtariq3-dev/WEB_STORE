@@ -168,11 +168,17 @@ def test_disabled_account_cannot_use_existing_token(api, db, outbox):
 
 
 # ------------------------------------------------------------ password reset
-def _request_reset(api, outbox, email):
+def _request_reset_otp(api, outbox, email):
     n = len(outbox)
     r = api.post(f"{A}/forgot-password", json={"email": email})
     assert r.status_code == 200
-    return token_from(outbox[-1]) if len(outbox) > n else None
+    return code_from(outbox[-1]) if len(outbox) > n else None
+
+
+def _verify_otp(api, email, otp):
+    r = api.post(f"{A}/verify-reset-otp", json={"email": email, "otp": otp})
+    assert r.status_code == 200, r.text
+    return r.json()["reset_token"]
 
 
 def test_forgot_password_does_not_reveal_accounts(api, db, outbox):
@@ -181,39 +187,59 @@ def test_forgot_password_does_not_reveal_accounts(api, db, outbox):
     a = api.post(f"{A}/forgot-password", json={"email": payload["email"]})
     b = api.post(f"{A}/forgot-password", json={"email": "ghost@example.com"})
     assert a.json() == b.json() and len(outbox) == n + 1
-    assert outbox[-1].to == payload["email"] and "/reset-password?token=" in outbox[-1].text
+    msg = outbox[-1]
+    assert msg.to == payload["email"]
+    assert msg.subject == "Afriva - Password Reset Verification Code"
+    assert len(code_from(msg)) == 6
+    assert "5 minutes" in msg.text and "5 minutes" in msg.html
 
 
 def test_full_reset_flow(api, db, outbox):
     payload, tokens = logged_in(api, db, outbox)
-    raw = _request_reset(api, outbox, payload["email"])
-    assert api.post(f"{A}/verify-reset-token", json={"token": raw}).status_code == 200
+    otp = _request_reset_otp(api, outbox, payload["email"])
+    assert api.post(f"{A}/verify-reset-otp", json={"email": payload["email"], "otp": "000000" if otp != "000000" else "111111"}).status_code == 400
+    reset_token = _verify_otp(api, payload["email"], otp)
+    # OTP cannot be verified twice
+    assert api.post(f"{A}/verify-reset-otp", json={"email": payload["email"], "otp": otp}).status_code == 400
+    assert api.post(f"{A}/verify-reset-token", json={"token": reset_token}).status_code == 200
     assert api.post(f"{A}/verify-reset-token", json={"token": "nope"}).status_code == 400
     new_pw = "Brand9NewPass"
-    r = api.post(f"{A}/reset-password", json={"token": raw, "new_password": new_pw, "confirm_password": new_pw})
+    r = api.post(f"{A}/reset-password", json={"reset_token": reset_token, "new_password": new_pw, "confirm_password": new_pw})
     assert r.status_code == 200
     assert login(api, payload["email"], payload["password"]).status_code == 401
     assert login(api, payload["email"], new_pw).status_code == 200
     assert api.get(f"{A}/me", headers=bearer(tokens)).status_code == 401  # old sessions revoked
     assert "password was just changed" in outbox[-1].text
-    again = api.post(f"{A}/reset-password", json={"token": raw, "new_password": "Other7Passw0rd", "confirm_password": "Other7Passw0rd"})
+    again = api.post(f"{A}/reset-password", json={"reset_token": reset_token, "new_password": "Other7Passw0rd", "confirm_password": "Other7Passw0rd"})
     assert again.status_code == 400  # single use
 
 
-def test_reset_token_expiry_and_storage(api, db, outbox):
+def test_reset_otp_expiry_attempts_and_storage(api, db, outbox):
     payload = verified_user(api, db, outbox)
-    raw = _request_reset(api, outbox, payload["email"])
+    otp = _request_reset_otp(api, outbox, payload["email"])
     row = db.scalar(select(PasswordResetToken))
-    assert row.token_hash != raw  # only a hash is stored
+    assert row.token_hash != otp  # only a hash is stored
+    assert 4 <= (row.expires_at.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds() / 60 <= 5.1
+
+    # Wrong OTP increments attempts and locks after OTP_MAX_ATTEMPTS
+    bad_otp = "000000" if otp != "000000" else "111111"
+    for _ in range(settings.OTP_MAX_ATTEMPTS):
+        r = api.post(f"{A}/verify-reset-otp", json={"email": payload["email"], "otp": bad_otp})
+        assert r.status_code == 400
+    assert api.post(f"{A}/verify-reset-otp", json={"email": payload["email"], "otp": otp}).status_code == 400
+
+    # Expired OTP is rejected
+    row.attempts = 0
     row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
     db.commit()
-    assert api.post(f"{A}/verify-reset-token", json={"token": raw}).status_code == 400
+    assert api.post(f"{A}/verify-reset-otp", json={"email": payload["email"], "otp": otp}).status_code == 400
 
 
 def test_reset_blocks_password_reuse(api, db, outbox):
     payload = verified_user(api, db, outbox)
-    raw = _request_reset(api, outbox, payload["email"])
-    r = api.post(f"{A}/reset-password", json={"token": raw, "new_password": PASSWORD, "confirm_password": PASSWORD})
+    otp = _request_reset_otp(api, outbox, payload["email"])
+    reset_token = _verify_otp(api, payload["email"], otp)
+    r = api.post(f"{A}/reset-password", json={"token": reset_token, "new_password": PASSWORD, "confirm_password": PASSWORD})
     assert r.status_code == 422 and r.json()["error"]["details"][0]["field"] == "new_password"
 
 
@@ -225,21 +251,24 @@ def test_reset_blocks_previously_used_password(api, db, outbox):
     assert r.status_code == 200
     db.scalar(select(User).where(User.email == payload["email"]))  # keep session warm
     outbox.clear()
-    raw = _request_reset(api, outbox, payload["email"])
-    r = api.post(f"{A}/reset-password", json={"token": raw, "new_password": PASSWORD, "confirm_password": PASSWORD})
+    otp = _request_reset_otp(api, outbox, payload["email"])
+    reset_token = _verify_otp(api, payload["email"], otp)
+    r = api.post(f"{A}/reset-password", json={"token": reset_token, "new_password": PASSWORD, "confirm_password": PASSWORD})
     assert r.status_code == 422  # the ORIGINAL password is in history
 
 
 def test_forgot_password_cooldown_and_resend(api, db, outbox):
     payload = verified_user(api, db, outbox)
-    first = _request_reset(api, outbox, payload["email"])
-    assert _request_reset(api, outbox, payload["email"]) is None  # inside cooldown: no second email
+    first = _request_reset_otp(api, outbox, payload["email"])
+    assert _request_reset_otp(api, outbox, payload["email"]) is None  # inside cooldown: no second email
     row = db.scalar(select(PasswordResetToken))
     row.created_at = datetime.now(timezone.utc) - timedelta(seconds=120)
     db.commit()
-    second = _request_reset(api, outbox, payload["email"])
-    assert second and second != first
-    assert api.post(f"{A}/verify-reset-token", json={"token": first}).status_code == 400  # older link dead
+    second = _request_reset_otp(api, outbox, payload["email"])
+    assert second is not None
+    if second != first:
+        assert api.post(f"{A}/verify-reset-otp", json={"email": payload["email"], "otp": first}).status_code == 400  # older OTP dead
+    assert api.post(f"{A}/verify-reset-otp", json={"email": payload["email"], "otp": second}).status_code == 200
 
 
 # ------------------------------------------------------------ authorization

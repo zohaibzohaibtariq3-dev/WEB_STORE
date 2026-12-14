@@ -29,7 +29,8 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/api/v1"
     FRONTEND_URL: str = "http://localhost:3000"
     BACKEND_URL: str = "http://localhost:8000"
-    CORS_ORIGINS: str = "http://localhost:3000"
+    CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173"
+    FRONTEND_ORIGIN: str | None = None
 
     # Database
     DATABASE_URL: str
@@ -47,6 +48,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     EMAIL_VERIFICATION_EXPIRE_MINUTES: int = 15
     PASSWORD_RESET_EXPIRE_MINUTES: int = 30
+    PASSWORD_RESET_OTP_EXPIRE_MINUTES: int = 5
     OTP_MAX_ATTEMPTS: int = 5
     EMAIL_RESEND_COOLDOWN_SECONDS: int = 60
     PASSWORD_HISTORY_LIMIT: int = 5
@@ -62,6 +64,7 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str | None = None
     SMTP_STARTTLS: bool = True
     SMTP_USE_SSL: bool = False
+    SMTP_TIMEOUT_SECONDS: int = 15
     EMAIL_FROM: str = "no-reply@afriva.com"
 
     # Cloudinary (optional; local disk storage is used when not configured)
@@ -127,7 +130,10 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> list[str]:
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        origins = [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        if self.FRONTEND_ORIGIN and self.FRONTEND_ORIGIN.strip() not in origins:
+            origins.append(self.FRONTEND_ORIGIN.strip())
+        return origins
 
     @property
     def is_production(self) -> bool:

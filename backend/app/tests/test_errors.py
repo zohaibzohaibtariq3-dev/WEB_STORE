@@ -48,7 +48,9 @@ def test_validation_error_envelope():
     assert r.json()["error"]["details"][0]["field"] == "qty"
 
 
-def test_unhandled_error_hides_internals():
+def test_unhandled_error_hides_internals(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "DEBUG", False)
     c = TestClient(_app_with_probe_routes(), raise_server_exceptions=False)
     r = c.get("/_probe/boom")
     assert r.status_code == 500
