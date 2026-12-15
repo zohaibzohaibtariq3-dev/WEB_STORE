@@ -10,7 +10,8 @@ from app.models.catalog import Product
 from app.models.engagement import Review, ReviewImage
 from app.models.order import Order, OrderItem
 from app.schemas.engagement import RatingSummary, ReviewCreate, ReviewEligibility, ReviewUpdate
-from app.utils.storage import delete_image, save_image
+from app.services.storage import get_storage, safe_delete
+from app.utils.uploads import read_image_upload
 
 MAX_REVIEW_IMAGES = 5
 _LOAD = (selectinload(Review.images), selectinload(Review.product))
@@ -167,46 +168,57 @@ def update_review(db: Session, user_id, review_id: int, data: ReviewUpdate) -> R
 
 def delete_review(db: Session, review_id: int, user_id=None) -> None:
     review = _owned(db, user_id, review_id) if user_id is not None else get_review(db, review_id)
-    product_id, urls = review.product_id, [i.url for i in review.images]
+    product_id = review.product_id
+    public_ids = [img.storage_public_id for img in review.images]
+
     db.delete(review)
     db.flush()
     recompute_rating(db, product_id)
     db.commit()
-    for u in urls:
-        delete_image(u)
 
+    for public_id in public_ids:
+        safe_delete(public_id)
 
 def add_images(db: Session, user_id, review_id: int, files: list[UploadFile]) -> Review:
     review = _owned(db, user_id, review_id)
+
     if len(review.images) + len(files) > MAX_REVIEW_IMAGES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"At most {MAX_REVIEW_IMAGES} images per review")
-    saved: list[str] = []
-    try:
-        for f in files:
-            saved.append(save_image(f, "reviews"))
-    except HTTPException:
-        for u in saved:
-            delete_image(u)
-        raise
-    for url in saved:
-        review.images.append(ReviewImage(url=url))
-    db.commit()
-    return get_review(db, review_id)
 
+    uploaded = []
+    try:
+        for file in files:
+            data, content_type, ext = read_image_upload(file)
+            uploaded.append(get_storage().save(data, "reviews", ext))
+
+        for stored in uploaded:
+            review.images.append(
+                ReviewImage(url=stored.url, storage_public_id=stored.public_id)
+            )
+
+        db.commit()
+    except Exception:
+        db.rollback()
+        for stored in uploaded:
+            safe_delete(stored.public_id)
+        raise
+
+    return get_review(db, review_id)
 
 def remove_image(db: Session, user_id, review_id: int, image_id: int, admin: bool = False) -> Review:
     review = get_review(db, review_id) if admin else _owned(db, user_id, review_id)
     img = next((i for i in review.images if i.id == image_id), None)
+
     if img is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Image not found")
-    url = img.url
+
+    public_id = img.storage_public_id
     review.images.remove(img)
     db.commit()
-    delete_image(url)
+    safe_delete(public_id)
+
     return get_review(db, review_id)
 
-
-# ---------------- moderation ----------------
 def moderate(db: Session, review_id: int, new_status: str, note: str | None = None) -> Review:
     review = get_review(db, review_id)
     review.status = new_status
@@ -215,3 +227,5 @@ def moderate(db: Session, review_id: int, new_status: str, note: str | None = No
     recompute_rating(db, review.product_id)
     db.commit()
     return get_review(db, review_id)
+
+

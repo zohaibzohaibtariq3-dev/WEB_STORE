@@ -47,8 +47,17 @@ class ReviewImage(Base):
     __tablename__ = "review_images"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    review_id: Mapped[int] = mapped_column(ForeignKey("reviews.id", ondelete="CASCADE"), index=True)
-    url: Mapped[str] = mapped_column(String(500))
+    review_id: Mapped[int] = mapped_column(
+        ForeignKey("reviews.id", ondelete="CASCADE"),
+        index=True
+    )
+    url: Mapped[str] = mapped_column("image_url", String(500))
+    storage_public_id: Mapped[str | None] = mapped_column(
+        "public_id", String(255)
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
     review: Mapped[Review] = relationship(back_populates="images")
 
