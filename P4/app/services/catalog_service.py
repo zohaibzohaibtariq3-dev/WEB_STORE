@@ -11,9 +11,57 @@ from app.schemas.catalog import (BrandCreate, BrandUpdate, CategoryCreate, Categ
                                  ColorCreate, ProductCreate, ProductUpdate, SizeCreate, VariantCreate,
                                  VariantUpdate)
 from app.utils.slug import unique_slug
-from app.utils.storage import delete_image, save_image
+from app.services.storage import get_storage, safe_delete
+from app.utils.storage import delete_image
 
 MAX_IMAGES_PER_PRODUCT = 10
+
+MAX_IMAGES_PER_PRODUCT = 10
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+def _store_image(file: UploadFile, folder: str):
+    allowed_types = {
+        "image/jpeg": ".jpg",
+        "image/png": ".png",
+        "image/webp": ".webp",
+    }
+
+    if file.content_type not in allowed_types:
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            "Only JPEG, PNG or WebP images are allowed",
+        )
+
+    data = file.file.read(MAX_IMAGE_BYTES + 1)
+
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            "Image exceeds 5 MB",
+        )
+
+    signatures = {
+        ".jpg": data.startswith(b"\xff\xd8\xff"),
+        ".png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+        ".webp": data[:4] == b"RIFF" and data[8:12] == b"WEBP",
+    }
+
+    ext = allowed_types[file.content_type]
+
+    if not signatures[ext]:
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            "File content is not a valid image",
+        )
+
+    return get_storage().save(data, folder, ext)
+
+
+def _delete_stored_image(public_id: str | None, url: str | None = None):
+    if public_id and public_id.startswith("afriva/"):
+        safe_delete(public_id)
+    elif url:
+        delete_image(url)
 
 
 def _commit(db: Session, message: str = "Duplicate or conflicting value"):

@@ -14,7 +14,8 @@ from app.models.returns import ACTIVE_RETURN_STATUSES, RETURN_REASONS, ReturnIma
 from app.schemas.returns import (EligibilityItem, EligibilityOut, ReturnCreate, ReturnPolicyOut)
 from app.services import events, order_service, payment_service
 from app.services.pricing import money
-from app.utils.storage import delete_image, save_image
+from app.services.storage import get_storage, safe_delete
+from app.utils.uploads import read_image_upload
 
 MAX_IMAGES = 5
 _LOAD = (selectinload(ReturnRequest.items).selectinload(ReturnItem.order_item), selectinload(ReturnRequest.images),
@@ -145,21 +146,46 @@ def create_return(db: Session, user_id, data: ReturnCreate) -> ReturnRequest:
 
 def add_images(db: Session, user_id, return_id: int, files: list[UploadFile]) -> ReturnRequest:
     ret = get_return(db, return_id, user_id)
+
     if ret.status != "requested":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Evidence can only be added while the request is pending review")
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Evidence can only be added while the request is pending review",
+        )
+
     if len(ret.images) + len(files) > MAX_IMAGES:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"At most {MAX_IMAGES} images per return request")
-    saved: list[str] = []
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"At most {MAX_IMAGES} images per return request",
+        )
+
+    uploaded = []
+
     try:
-        for f in files:
-            saved.append(save_image(f, "returns"))
-    except HTTPException:
-        for u in saved:
-            delete_image(u)
+        for file in files:
+            data, content_type, ext = read_image_upload(file)
+
+            stored = get_storage().save(data, "returns", ext)
+            uploaded.append(stored)
+
+        for stored in uploaded:
+            ret.images.append(
+                ReturnImage(
+                    url=stored.url,
+                    storage_public_id=stored.public_id,
+                )
+            )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+
+        for stored in uploaded:
+            safe_delete(stored.public_id)
+
         raise
-    for url in saved:
-        ret.images.append(ReturnImage(url=url))
-    db.commit()
+
     return get_return(db, return_id, user_id)
 
 

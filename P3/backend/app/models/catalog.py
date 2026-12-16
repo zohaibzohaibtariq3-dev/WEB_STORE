@@ -25,6 +25,7 @@ class Brand(IdMixin, TimestampMixin, Base):
     slug: Mapped[str] = mapped_column(String(140), unique=True)
     description: Mapped[str | None] = mapped_column(Text)
     logo_url: Mapped[str | None] = mapped_column(String(500))
+    storage_public_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_featured: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
 
@@ -35,6 +36,7 @@ class DressStyle(IdMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(80), unique=True)
     slug: Mapped[str] = mapped_column(String(100), unique=True)
     image_url: Mapped[str | None] = mapped_column(String(500))
+    storage_public_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
 

@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     EMAIL_VERIFICATION_EXPIRE_MINUTES: int = 15
-    PASSWORD_RESET_EXPIRE_MINUTES: int = 30
+    PASSWORD_RESET_EXPIRE_MINUTES: int = 5
     OTP_MAX_ATTEMPTS: int = 5
     EMAIL_RESEND_COOLDOWN_SECONDS: int = 60
     PASSWORD_HISTORY_LIMIT: int = 5
@@ -131,7 +131,7 @@ class Settings(BaseSettings):
         return bool(self.CLOUDINARY_CLOUD_NAME and self.CLOUDINARY_API_KEY and self.CLOUDINARY_API_SECRET)
 
 
-@lru_cache
+@lru_cachez
 def get_settings() -> Settings:
     return Settings()
 

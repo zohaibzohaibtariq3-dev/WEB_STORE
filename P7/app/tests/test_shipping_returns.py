@@ -15,6 +15,7 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.config import settings
 from app.core.database import Base, get_db
 from app.core.dependencies import get_current_user
 from app.models import (address, cart as cart_models, catalog, order as order_models, payment as payment_models, promo,
@@ -24,6 +25,7 @@ from app.routers.commerce import router as commerce_router
 from app.routers.logistics import router as logistics_router
 from app.routers.shopping import router as shopping_router
 from app.services import events
+from app.services import storage as image_storage
 
 B = "/api/v1"
 ADMIN = SimpleNamespace(id=99, is_admin=True)
@@ -42,14 +44,18 @@ TABLES = [m.__table__ for m in [
     shipping.ShipmentTracking, return_models.ReturnRequest, return_models.ReturnItem, return_models.ReturnImage]]
 
 
-@pytest.fixture()
-def env(monkeypatch, tmp_path):
-    for k, v in {"DELIVERY_FEE": "15.00", "FREE_DELIVERY_THRESHOLD": "200.00", "CURRENCY": "USD",
+k, v in {"DELIVERY_FEE": "15.00", "FREE_DELIVERY_THRESHOLD": "200.00", "CURRENCY": "USD",
                  "RETURN_WINDOW_DAYS": "14",
                  "COURIER_TRACKING_URL_TEMPLATE": "https://track.example.com/{tracking_number}"}.items():
         monkeypatch.setenv(k, v)
     from app.utils import storage
-    monkeypatch.setattr(storage, "UPLOAD_DIR", tmp_path / "uploads")
+    from app.utils import storage
+
+upload_dir = tmp_path / "uploads"
+monkeypatch.setattr(storage, "UPLOAD_DIR", upload_dir)
+monkeypatch.setattr(image_storage.settings, "UPLOAD_DIR", upload_dir)
+monkeypatch.setattr(image_storage.settings, "BACKEND_URL", "")
+monkeypatch.setattr(image_storage, "get_storage", lambda: image_storage.LocalStorage())
     events.clear_subscribers()
     url = os.getenv("TEST_DATABASE_URL", "sqlite://")
     sqlite = url.startswith("sqlite")
@@ -71,7 +77,9 @@ def env(monkeypatch, tmp_path):
         db = Session()
         try:
             yield db
-        finally:
+        f@pytest.fixture()
+def env(monkeypatch, tmp_path):
+    for inally:
             db.close()
 
     app = FastAPI()
