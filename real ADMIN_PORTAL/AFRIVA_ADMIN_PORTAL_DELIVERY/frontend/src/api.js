@@ -1,0 +1,6 @@
+const BASE=(import.meta.env.VITE_API_BASE_URL||"http://127.0.0.1:8000/api/v1").replace(/\/$/,"");
+export const getToken=()=>sessionStorage.getItem("afriva_admin_access");
+export function setTokens(data){sessionStorage.setItem("afriva_admin_access",data.access_token);if(data.refresh_token)sessionStorage.setItem("afriva_admin_refresh",data.refresh_token)}
+export function clearTokens(){sessionStorage.removeItem("afriva_admin_access");sessionStorage.removeItem("afriva_admin_refresh")}
+export async function api(path,{method="GET",body,headers={}}={}){const h={...headers};if(getToken())h.Authorization=`Bearer ${getToken()}`;if(body!==undefined&&!(body instanceof FormData))h["Content-Type"]="application/json";const res=await fetch(`${BASE}${path}`,{method,headers:h,body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});const raw=await res.text();let data;try{data=raw?JSON.parse(raw):null}catch{data=raw}if(!res.ok){if(res.status===401){clearTokens();window.dispatchEvent(new Event("afriva:logout"))}throw new Error(data?.detail||data?.message||`Request failed (${res.status})`)}return data}
+export const login=(email,password)=>api("/auth/login",{method:"POST",body:{email,password}});

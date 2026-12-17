@@ -1,0 +1,9 @@
+AFRIVA ADMIN STUDIO
+
+1) Read README.md and IMPLEMENTATION_STATUS.md first.
+2) Configure backend/.env using your real credentials; do not overwrite your existing project .env.
+3) Start FastAPI from backend/ using your existing virtual environment.
+4) Start frontend/ with npm install, then npm run dev.
+5) Sign in with an existing admin account.
+
+This package is not production-certified. Review docs/SECURITY_AND_LIMITATIONS.md and run staging tests before production use.
