@@ -1,4 +1,4 @@
-from fastapi import HTTPException, UploadFile, status
+﻿from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -8,20 +8,30 @@ from app.models.catalog import (Brand, Category, Product, ProductColor, ProductI
 from app.repositories.catalog_repository import (AttributeRepository, BrandRepository, CategoryRepository,
                                                  ProductRepository)
 from app.schemas.catalog import (BrandCreate, BrandUpdate, CategoryCreate, CategoryTree, CategoryUpdate,
-                                 ColorCreate, ProductCreate, ProductUpdate, SizeCreate, VariantCreate,
-                                 VariantUpdate)
+                                 ColorCreate, ImageUpdate, ProductCreate, ProductUpdate, SizeCreate,
+                                 VariantCreate, VariantUpdate)
 from app.utils.slug import unique_slug
-from app.utils.storage import delete_image, save_image
+from app.services.storage import (StorageError, StoredFile, delete_image, prepare_image_asset,
+                                  save_prepared_image)
 
 MAX_IMAGES_PER_PRODUCT = 10
+STORAGE_UNAVAILABLE = "Image storage (Cloudinary) is unavailable. Please try again."
+
+
+def _store_image(prepared: tuple[bytes, str], folder: str) -> StoredFile:
+    try:
+        return save_prepared_image(prepared, folder)
+    except StorageError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, STORAGE_UNAVAILABLE) from exc
 
 
 def _commit(db: Session, message: str = "Duplicate or conflicting value"):
     try:
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, message)
+    except IntegrityError as exc:
+            print(f"\n[DATABASE INTEGRITY ERROR] {exc.orig}\n")
+            db.rollback()
+            raise HTTPException(status.HTTP_409_CONFLICT, message)
 
 
 def _or_404(obj, what: str):
@@ -93,10 +103,16 @@ def delete_category(db: Session, category_id: int) -> None:
 
 def set_category_image(db: Session, category_id: int, file: UploadFile) -> Category:
     cat = get_category(db, category_id)
-    new_url = save_image(file, "categories")
-    old, cat.image_url = cat.image_url, new_url
-    _commit(db)
-    delete_image(old)
+    stored = _store_image(prepare_image_asset(file), "categories")
+    old_url = cat.image_url
+    cat.image_url = stored.url
+    try:
+        _commit(db)
+    except Exception:
+        db.rollback()
+        delete_image(stored.url, stored.public_id)
+        raise
+    delete_image(old_url)
     db.refresh(cat)
     return cat
 
@@ -146,10 +162,16 @@ def delete_brand(db: Session, brand_id: int) -> None:
 
 def set_brand_logo(db: Session, brand_id: int, file: UploadFile) -> Brand:
     brand = get_brand(db, brand_id)
-    new_url = save_image(file, "brands")
-    old, brand.logo_url = brand.logo_url, new_url
-    _commit(db)
-    delete_image(old)
+    stored = _store_image(prepare_image_asset(file), "brands")
+    old_url = brand.logo_url
+    brand.logo_url = stored.url
+    try:
+        _commit(db)
+    except Exception:
+        db.rollback()
+        delete_image(stored.url, stored.public_id)
+        raise
+    delete_image(old_url)
     db.refresh(brand)
     return brand
 
@@ -252,31 +274,43 @@ def update_product(db: Session, product_id: int, data: ProductUpdate) -> Product
 
 def delete_product(db: Session, product_id: int) -> None:
     product = get_product(db, product_id, public=False)
-    urls = [img.url for img in product.images]
+    images = [(img.url, img.public_id) for img in product.images]
     db.delete(product)
     _commit(db)
-    for u in urls:
-        delete_image(u)
+    for url, public_id in images:
+        delete_image(url, public_id)
 
 
 def add_images(db: Session, product_id: int, files: list[UploadFile], alt_text: str | None) -> Product:
     product = get_product(db, product_id, public=False)
+    if not files:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Select at least one image to upload")
     if len(product.images) + len(files) > MAX_IMAGES_PER_PRODUCT:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"A product can have at most {MAX_IMAGES_PER_PRODUCT} images")
-    saved: list[str] = []
+    # Validate every file before storing anything so a bad file in the batch cannot cause partial uploads.
+    prepared = [prepare_image_asset(f) for f in files]
+    saved: list[StoredFile] = []
     try:
-        for f in files:
-            saved.append(save_image(f, "products"))
-    except HTTPException:
-        for u in saved:
-            delete_image(u)
+        for item in prepared:
+            saved.append(_store_image(item, "products"))
+    except Exception:
+        for image in saved:
+            delete_image(image.url, image.public_id)
         raise
+    clean_alt = (alt_text or "").strip()[:200] or None
     next_order = max((i.sort_order for i in product.images), default=-1) + 1
     has_primary = any(i.is_primary for i in product.images)
-    for n, url in enumerate(saved):
-        product.images.append(ProductImage(url=url, alt_text=alt_text or product.name,
+    for n, image in enumerate(saved):
+        product.images.append(ProductImage(url=image.url, public_id=image.public_id,
+                                           alt_text=clean_alt or product.name,
                                            is_primary=(not has_primary and n == 0), sort_order=next_order + n))
-    _commit(db)
+    try:
+        _commit(db)
+    except Exception:
+        db.rollback()
+        for image in saved:
+            delete_image(image.url, image.public_id)
+        raise
     return ProductRepository.get(db, product.id)
 
 
@@ -284,21 +318,37 @@ def remove_image(db: Session, product_id: int, image_id: int) -> Product:
     product = get_product(db, product_id, public=False)
     img = next((i for i in product.images if i.id == image_id), None)
     _or_404(img, "Image")
-    was_primary, url = img.is_primary, img.url
+    was_primary, url, public_id = img.is_primary, img.url, img.public_id
     product.images.remove(img)
     db.flush()
     if was_primary and product.images:
         product.images[0].is_primary = True
     _commit(db)
-    delete_image(url)
+    delete_image(url, public_id)
+    return ProductRepository.get(db, product.id)
+
+
+def update_image(db: Session, product_id: int, image_id: int, data: ImageUpdate) -> Product:
+    product = get_product(db, product_id, public=False)
+    img = _or_404(next((i for i in product.images if i.id == image_id), None), "Image")
+    changes = data.model_dump(exclude_unset=True)
+    if "alt_text" in changes:
+        img.alt_text = (changes["alt_text"] or "").strip()[:200] or None
+    if "sort_order" in changes and changes["sort_order"] is not None:
+        img.sort_order = changes["sort_order"]
+    _commit(db)
     return ProductRepository.get(db, product.id)
 
 
 def set_primary_image(db: Session, product_id: int, image_id: int) -> Product:
     product = get_product(db, product_id, public=False)
-    _or_404(next((i for i in product.images if i.id == image_id), None), "Image")
+    target = _or_404(next((i for i in product.images if i.id == image_id), None), "Image")
+    # Clear the previous primary first and flush so the partial unique index never sees two primaries.
     for i in product.images:
-        i.is_primary = i.id == image_id
+        if i.id != target.id and i.is_primary:
+            i.is_primary = False
+    db.flush()
+    target.is_primary = True
     _commit(db)
     return ProductRepository.get(db, product.id)
 
@@ -336,3 +386,4 @@ def delete_variant(db: Session, product_id: int, variant_id: int) -> Product:
         product.stock_quantity = 0
     _commit(db)
     return ProductRepository.get(db, product.id)
+

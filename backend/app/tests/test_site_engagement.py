@@ -25,6 +25,8 @@ from app.routers.logistics import router as logistics_router
 from app.routers.shopping import router as shopping_router
 from app.routers.site import router as site_router
 from app.services import events, notification_service
+from app.tests.factories import seed_postgres_api_rows
+from app.utils.error_handlers import register_exception_handlers
 
 B = "/api/v1"
 ADMIN = SimpleNamespace(id=99, is_admin=True, email="admin@example.com")
@@ -68,6 +70,7 @@ def env(monkeypatch, tmp_path):
     else:
         Base.metadata.drop_all(engine)
         Base.metadata.create_all(engine)
+        seed_postgres_api_rows(engine)
     Session = sessionmaker(bind=engine, expire_on_commit=False)
 
     def _db():
@@ -80,6 +83,7 @@ def env(monkeypatch, tmp_path):
     events.clear_subscribers()
     notification_service.register_event_handlers(session_factory=Session)
     app = FastAPI()
+    register_exception_handlers(app)
     for r in (catalog_router, shopping_router, commerce_router, logistics_router, site_router):
         app.include_router(r, prefix=B)
     app.dependency_overrides[get_db] = _db
@@ -240,7 +244,7 @@ def test_review_images(env):
     r = ok(review(env, ALICE, d.tee["id"]), 201).json()
     url = f"{B}/reviews/{r['id']}/images"
     out = ok(env.as_(ALICE).post(url, files=[("files", ("a.png", io.BytesIO(PNG), "image/png"))]), 201).json()
-    assert out["images"][0]["url"].startswith("/uploads/reviews/")
+    assert out["images"][0]["url"].endswith(".png") and "/uploads/reviews/" in out["images"][0]["url"]
     ok(env.as_(ALICE).post(url, files=[("files", ("a.txt", io.BytesIO(b"hello"), "text/plain"))]), 415)
     ok(env.as_(ALICE).post(url, files=[("files", ("x.png", io.BytesIO(b"not an image"), "image/png"))]), 415)
     ok(env.as_(ALICE).post(url, files=[("files", (f"{i}.png", io.BytesIO(PNG), "image/png")) for i in range(5)]), 400)

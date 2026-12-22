@@ -15,13 +15,16 @@ from typing import Any
 import jwt
 
 from app.infra import metrics, tracking
-from app.infra.rate_limit import RateLimiter
+from app.infra.rate_limit import Decision, RateLimiter
 from app.infra.redis_client import RedisProvider
 from app.infra.settings import InfraSettings
+from app.middleware.rate_limit import InMemoryRateLimiter
+from app.utils.exceptions import RateLimitError
 
 log = logging.getLogger("afriva.infra")
 access_log = logging.getLogger("afriva.access")
 _last_warn = 0.0
+_REDIS_RETRY_SECONDS = 5.0
 
 
 def _warn_throttled(msg: str, exc: Exception) -> None:
@@ -37,6 +40,8 @@ class InfraMiddleware:
         self.app, self.s, self.redis, self.limiter = app, settings, redis, limiter
         self._excluded = settings.excluded_prefixes + tuple(extra_excluded)
         self._secret = settings.secret_key.get_secret_value()
+        self._fallback_limiter = InMemoryRateLimiter()
+        self._redis_cooldown_until = 0.0
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
@@ -84,10 +89,21 @@ class InfraMiddleware:
         # ---- rate limit (before any application work) ---------------------------
         if self.s.rate_limit_enabled and method != "OPTIONS":
             try:
+                if time.monotonic() < self._redis_cooldown_until:
+                    raise ConnectionError("Redis is in the temporary cooldown window")
                 decision = await self.limiter.check(self.redis.aio, method, path, ip_key)
             except Exception as exc:
                 decision = None
-                _warn_throttled("rate limiter unavailable (failing open)", exc)
+                self._redis_cooldown_until = time.monotonic() + _REDIS_RETRY_SECONDS
+                _warn_throttled("Redis rate limiter unavailable; using in-process fallback", exc)
+                matched = self.limiter.match(method, path)
+                if matched:
+                    name, limit, window = matched
+                    try:
+                        self._fallback_limiter.hit(f"{name}:{ip_key}", limit, window)
+                    except RateLimitError as limit_exc:
+                        retry_after = int((limit_exc.headers or {}).get("Retry-After", "1"))
+                        decision = Decision(False, limit, 0, retry_after, name)
             if decision is not None and not decision.allowed:
                 metrics.RATE_LIMITED.labels(rule=decision.rule).inc()
                 body = json.dumps(
@@ -172,6 +188,8 @@ class InfraMiddleware:
             log.error("unhandled exception", exc_info=exc, extra={"request_id": request_id, "route": route})
         if not tracked:
             return
+        if time.monotonic() < self._redis_cooldown_until:
+            return
         now = tracking.utcnow()
         device = tracking.classify_device(ua)
         visitor = tracking.visitor_hash(self._secret, ip, ua, (headers.get("x-visitor-id") or "")[:64] or None)
@@ -196,4 +214,5 @@ class InfraMiddleware:
                 event["duration_ms"] = round(ms, 1)
                 await tracking.push_event(r, "slow", event, 200)
         except Exception as e:  # tracking must never break a request
-            _warn_throttled("tracking failed", e)
+            self._redis_cooldown_until = time.monotonic() + _REDIS_RETRY_SECONDS
+            _warn_throttled("Redis tracking unavailable; temporarily skipping tracking", e)

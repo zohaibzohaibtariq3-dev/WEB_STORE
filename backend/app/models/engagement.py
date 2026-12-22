@@ -80,6 +80,7 @@ class Notification(Base):
 
 class NewsletterSubscriber(Base):
     __tablename__ = "newsletter_subscribers"
+    __table_args__ = (CheckConstraint("email = lower(email)", name="ck_newsletter_email_lowercase"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True)  # stored lowercase

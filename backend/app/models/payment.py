@@ -1,7 +1,8 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import (JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, Text, func)
+from sqlalchemy import (JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, Text,
+                        UniqueConstraint, func)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -29,7 +30,7 @@ class Payment(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="RESTRICT"), index=True)
-    user_id = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    user_id = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
     method_code: Mapped[str] = mapped_column(String(30), index=True)
     provider: Mapped[str | None] = mapped_column(String(40))
     amount: Mapped[Decimal] = mapped_column(Numeric(10, 2))
@@ -46,12 +47,13 @@ class Payment(TimestampMixin, Base):
 
 
 class PaymentWebhookEvent(Base):
-    """Every verified webhook is stored once; event_id uniqueness makes redelivery idempotent."""
+    """Every verified provider event is stored once; the provider/event pair deduplicates redelivery."""
     __tablename__ = "payment_webhook_events"
+    __table_args__ = (UniqueConstraint("provider", "event_id", name="uq_payment_webhook_provider_event"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     provider: Mapped[str] = mapped_column(String(40))
-    event_id: Mapped[str] = mapped_column(String(120), unique=True)
+    event_id: Mapped[str] = mapped_column(String(120))
     event_type: Mapped[str] = mapped_column(String(60))
     payload: Mapped[dict] = mapped_column(JSON)
     outcome: Mapped[str | None] = mapped_column(String(120))

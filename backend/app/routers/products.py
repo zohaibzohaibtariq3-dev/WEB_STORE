@@ -8,9 +8,9 @@ from app.core.database import get_db
 from app.core.permissions import require_admin
 from app.repositories.catalog_repository import (AttributeRepository, ProductFilters, ProductRepository,
                                                  paginate_meta)
-from app.schemas.catalog import (ColorCreate, ColorOut, Page, ProductCreate, ProductListItem, ProductOut,
-                                 ProductStatus, ProductUpdate, SizeCreate, SizeOut, SortOption, VariantCreate,
-                                 VariantUpdate, Gender)
+from app.schemas.catalog import (AdminProductListItem, ColorCreate, ColorOut, ImageUpdate, Page,
+                                 ProductCreate, ProductListItem, ProductOut, ProductStatus, ProductUpdate,
+                                 SizeCreate, SizeOut, SortOption, VariantCreate, VariantUpdate, Gender)
 from app.services import catalog_service as svc
 
 router = APIRouter(prefix="/products", tags=["Products"])
@@ -50,7 +50,7 @@ def list_products(f: ProductFilters = Depends(product_filters),
     return {"items": rows, **paginate_meta(total, page, page_size)}
 
 
-@router.get("/admin/list", response_model=Page[ProductListItem], dependencies=[Depends(require_admin)],
+@router.get("/admin/list", response_model=Page[AdminProductListItem], dependencies=[Depends(require_admin)],
             summary="Admin product list (includes draft/archived)")
 def admin_list_products(f: ProductFilters = Depends(product_filters),
                         status_: Optional[ProductStatus] = Query(None, alias="status"),
@@ -59,6 +59,12 @@ def admin_list_products(f: ProductFilters = Depends(product_filters),
     f.status = status_
     rows, total = ProductRepository.list_page(db, f, page, page_size, public=False)
     return {"items": rows, **paginate_meta(total, page, page_size)}
+
+
+@router.get("/admin/{product_id}", response_model=ProductOut, dependencies=[Depends(require_admin)],
+            summary="Admin product detail (includes draft/archived)")
+def admin_get_product(product_id: int, db: Session = Depends(get_db)):
+    return svc.get_product(db, product_id, public=False)
 
 
 @router.get("/new-arrivals", response_model=list[ProductListItem])
@@ -139,6 +145,12 @@ def delete_product(product_id: int, db: Session = Depends(get_db)):
 def upload_images(product_id: int, files: list[UploadFile] = File(...), alt_text: Optional[str] = Form(None),
                   db: Session = Depends(get_db)):
     return svc.add_images(db, product_id, files, alt_text)
+
+
+@router.patch("/{product_id}/images/{image_id}", response_model=ProductOut, dependencies=[Depends(require_admin)],
+              summary="Update image alt text or sort order")
+def update_image(product_id: int, image_id: int, data: ImageUpdate, db: Session = Depends(get_db)):
+    return svc.update_image(db, product_id, image_id, data)
 
 
 @router.post("/{product_id}/images/{image_id}/primary", response_model=ProductOut, dependencies=[Depends(require_admin)])

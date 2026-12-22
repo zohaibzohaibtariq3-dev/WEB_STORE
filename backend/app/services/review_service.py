@@ -169,15 +169,15 @@ def update_review(db: Session, user_id, review_id: int, data: ReviewUpdate) -> R
 def delete_review(db: Session, review_id: int, user_id=None) -> None:
     review = _owned(db, user_id, review_id) if user_id is not None else get_review(db, review_id)
     product_id = review.product_id
-    public_ids = [img.storage_public_id for img in review.images]
+    images = [(img.storage_public_id, img.url) for img in review.images]
 
     db.delete(review)
     db.flush()
     recompute_rating(db, product_id)
     db.commit()
 
-    for public_id in public_ids:
-        safe_delete(public_id)
+    for public_id, url in images:
+        safe_delete(public_id, url)
 
 def add_images(db: Session, user_id, review_id: int, files: list[UploadFile]) -> Review:
     review = _owned(db, user_id, review_id)
@@ -200,7 +200,7 @@ def add_images(db: Session, user_id, review_id: int, files: list[UploadFile]) ->
     except Exception:
         db.rollback()
         for stored in uploaded:
-            safe_delete(stored.public_id)
+            safe_delete(stored.public_id, stored.url)
         raise
 
     return get_review(db, review_id)
@@ -212,10 +212,10 @@ def remove_image(db: Session, user_id, review_id: int, image_id: int, admin: boo
     if img is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Image not found")
 
-    public_id = img.storage_public_id
+    public_id, url = img.storage_public_id, img.url
     review.images.remove(img)
     db.commit()
-    safe_delete(public_id)
+    safe_delete(public_id, url)
 
     return get_review(db, review_id)
 

@@ -27,6 +27,7 @@ from app.routers.management import router as management_router
 from app.routers.shopping import router as shopping_router
 from app.routers.site import router as site_router
 from app.services import admin_users, events
+from app.tests.factories import seed_postgres_api_rows
 
 B = "/api/v1"
 IS_SQLITE = os.getenv("TEST_DATABASE_URL", "sqlite://").startswith("sqlite")
@@ -86,6 +87,7 @@ def env(monkeypatch, tmp_path):
     else:
         Base.metadata.drop_all(engine)
         Base.metadata.create_all(engine)
+        seed_postgres_api_rows(engine)
     Session = sessionmaker(bind=engine, expire_on_commit=False)
 
     def _db():

@@ -21,6 +21,7 @@ from app.models import address, cart as cart_models, catalog, promo, shipping  #
 from app.routers.catalog import router as catalog_router
 from app.routers.shopping import router as shopping_router
 from app.services import promo_service
+from app.tests.factories import seed_postgres_api_rows
 
 B = "/api/v1"
 ADMIN = SimpleNamespace(id=99, is_admin=True)
@@ -52,6 +53,7 @@ def env(monkeypatch):
     else:
         Base.metadata.drop_all(engine)
         Base.metadata.create_all(engine)
+        seed_postgres_api_rows(engine)
     Session = sessionmaker(bind=engine, expire_on_commit=False)
 
     def _db():

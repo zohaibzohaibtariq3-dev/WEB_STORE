@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, ForeignKey, String
+from sqlalchemy import Boolean, ForeignKey, Index, String, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -7,6 +7,15 @@ from app.models.catalog import TimestampMixin
 
 class Address(TimestampMixin, Base):
     __tablename__ = "addresses"
+    __table_args__ = (
+        Index(
+            "uq_addresses_one_default_per_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("is_default"),
+            sqlite_where=text("is_default"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     # user_id / country_id types are inferred from users.id / countries.id (Phase 2-3 tables)

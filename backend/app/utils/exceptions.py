@@ -39,6 +39,10 @@ class ValidationFailedError(AppError):
     status_code, code = 422, "validation_error"
 
 
+class UnsupportedMediaTypeError(ValidationFailedError):
+    status_code, code = 415, "unsupported_media_type"
+
+
 class RateLimitError(AppError):
     status_code, code = 429, "rate_limited"
 

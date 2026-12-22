@@ -18,6 +18,7 @@ class Order(TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("user_id", "idempotency_key", name="uq_order_user_idempotency"),
         CheckConstraint("total >= 0", name="ck_order_total_nonneg"),
+        CheckConstraint("total = subtotal - discount_total + delivery_fee", name="ck_order_total_matches_components"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -28,8 +29,10 @@ class Order(TimestampMixin, Base):
     payment_method: Mapped[str] = mapped_column(String(30))
     payment_status: Mapped[str] = mapped_column(String(25), default="pending", index=True)
     subtotal: Mapped[Decimal] = mapped_column(Numeric(10, 2))
-    product_discount: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0"))
-    promo_discount: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0"))
+    # Legacy orders may have only one aggregate discount amount. The additive
+    # compatibility migration leaves the split NULL until it can be verified.
+    product_discount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    promo_discount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     discount_total: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0"))
     delivery_fee: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0"))
     total: Mapped[Decimal] = mapped_column(Numeric(10, 2))
@@ -62,7 +65,12 @@ class Order(TimestampMixin, Base):
 
 class OrderItem(Base):
     __tablename__ = "order_items"
-    __table_args__ = (CheckConstraint("quantity > 0", name="ck_order_item_qty_positive"),)
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_order_item_qty_positive"),
+        CheckConstraint("line_total = unit_price * quantity - line_discount", name="ck_order_item_line_total"),
+        CheckConstraint("unit_price >= 0 AND (original_price IS NULL OR original_price >= 0) AND line_discount >= 0",
+                        name="ck_order_item_amounts_non_negative"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
@@ -73,8 +81,9 @@ class OrderItem(Base):
     color: Mapped[str | None] = mapped_column(String(50))
     size: Mapped[str | None] = mapped_column(String(20))
     image_url: Mapped[str | None] = mapped_column(String(500))
-    original_price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    original_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     unit_price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    line_discount: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0"), server_default="0")
     quantity: Mapped[int] = mapped_column(Integer)
     line_total: Mapped[Decimal] = mapped_column(Numeric(10, 2))
 
@@ -89,7 +98,7 @@ class OrderStatusHistory(Base):
     from_status: Mapped[str | None] = mapped_column(String(20))
     to_status: Mapped[str] = mapped_column(String(20))
     note: Mapped[str | None] = mapped_column(String(255))
-    changed_by = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    changed_by = mapped_column("changed_by_user_id", ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     order: Mapped[Order] = relationship(back_populates="status_history")

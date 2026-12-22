@@ -22,17 +22,18 @@ def _disk(path: str) -> dict[str, Any] | None:
 def snapshot(extra_path: str | None = None) -> dict[str, Any]:
     vm, sw, net = psutil.virtual_memory(), psutil.swap_memory(), psutil.net_io_counters()
     disks = [d for d in (_disk("/"), _disk(extra_path) if extra_path and extra_path != "/" else None) if d]
+    getloadavg = getattr(os, "getloadavg", None)
     try:
-        load = os.getloadavg()
+        load = [round(x, 2) for x in getloadavg()] if getloadavg else None
     except OSError:
-        load = (0.0, 0.0, 0.0)
+        load = None
     return {
         "cpu": {
             "percent": psutil.cpu_percent(interval=None),
             "per_core": psutil.cpu_percent(interval=None, percpu=True),
             "cores_logical": psutil.cpu_count(logical=True),
             "cores_physical": psutil.cpu_count(logical=False),
-            "load_avg": [round(x, 2) for x in load],
+            "load_avg": load,
         },
         "memory": {
             "total": vm.total,

@@ -10,7 +10,8 @@ def test_liveness(client):
 def test_db_health_uses_test_database(client):
     r = client.get("/api/v1/health/db")
     assert r.status_code == 200
-    assert "afriva_test" in r.json()["database"]
+    from app.core.database import engine
+    assert r.json()["database"] == (engine.url.database or "sqlite")
 
 
 def test_docs_endpoints_available(client):

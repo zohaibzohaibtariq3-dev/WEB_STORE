@@ -219,7 +219,10 @@ def test_reset_otp_expiry_attempts_and_storage(api, db, outbox):
     otp = _request_reset_otp(api, outbox, payload["email"])
     row = db.scalar(select(PasswordResetToken))
     assert row.token_hash != otp  # only a hash is stored
-    assert 4 <= (row.expires_at.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds() / 60 <= 5.1
+    expires_at = row.expires_at
+    if expires_at.tzinfo is None:  # SQLite drops timezone metadata on round-trip.
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    assert 4 <= (expires_at.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds() / 60 <= 5.1
 
     # Wrong OTP increments attempts and locks after OTP_MAX_ATTEMPTS
     bad_otp = "000000" if otp != "000000" else "111111"

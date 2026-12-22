@@ -102,6 +102,8 @@ def test_product_delete_cascades_variants_and_images(db):
 
 
 def test_fulltext_search_expression_works(db):
+    if db.bind.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL full-text search syntax is not available in SQLite")
     make_product(db, name="Vintage Denim Jacket")
     rows = db.execute(text(
         "SELECT name FROM products WHERE to_tsvector('simple'::regconfig, (name::text || ' '::text) || "
@@ -114,10 +116,10 @@ def test_cart_item_unique_per_variant_and_positive_qty(db):
     u = make_user(db)
     p, v, *_ = make_product(db)
     cart = Cart(user_id=u.id); db.add(cart); db.flush()
-    db.add(CartItem(cart_id=cart.id, variant_id=v.id, quantity=1)); db.flush()
-    violates(db, CartItem(cart_id=cart.id, variant_id=v.id, quantity=2))
+    db.add(CartItem(cart_id=cart.id, product_id=p.id, variant_id=v.id, quantity=1)); db.flush()
+    violates(db, CartItem(cart_id=cart.id, product_id=p.id, variant_id=v.id, quantity=2))
     cart2 = Cart(user_id=make_user(db).id); db.add(cart2); db.flush()
-    violates(db, CartItem(cart_id=cart2.id, variant_id=v.id, quantity=0))
+    violates(db, CartItem(cart_id=cart2.id, product_id=p.id, variant_id=v.id, quantity=0))
 
 
 def test_one_cart_per_user(db):
@@ -140,7 +142,7 @@ def test_order_total_must_match_components(db):
     make_order(db)  # 100 - 10 + 5 = 95 is valid
     u = make_user(db)
     with integrity_error(db):
-        make_order(db, user=u, total_amount=Decimal("999.00"))
+        make_order(db, user=u, total=Decimal("999.00"))
 
 
 def test_order_idempotency_key_unique_per_user(db):
@@ -154,7 +156,7 @@ def test_order_item_snapshot_survives_product_deletion(db):
     p, v, color, size = make_product(db)
     o = make_order(db)
     item = OrderItem(order_id=o.id, product_id=p.id, variant_id=v.id, product_name="Tee", sku="S",
-                     color_name="Red", size_name="M", quantity=2, original_price=Decimal("50.00"),
+                     color="Red", size="M", quantity=2, original_price=Decimal("50.00"),
                      unit_price=Decimal("50.00"), line_discount=Decimal("0"), line_total=Decimal("100.00"))
     db.add(item); db.flush()
     db.execute(text("DELETE FROM products WHERE id=:i"), {"i": p.id})
@@ -165,7 +167,7 @@ def test_order_item_snapshot_survives_product_deletion(db):
 
 def test_order_item_line_total_consistency(db):
     o = make_order(db)
-    violates(db, OrderItem(order_id=o.id, product_name="T", sku="S", color_name="c", size_name="s",
+    violates(db, OrderItem(order_id=o.id, product_name="T", sku="S", color="c", size="s",
                            quantity=2, original_price=Decimal("50"), unit_price=Decimal("50"),
                            line_discount=Decimal("0"), line_total=Decimal("1.00")))
 
@@ -175,8 +177,8 @@ def test_review_rating_range_and_one_per_user(db):
     p, *_ = make_product(db)
     u = make_user(db)
     violates(db, Review(product_id=p.id, user_id=u.id, rating=6))
-    db.add(Review(product_id=p.id, user_id=u.id, rating=5)); db.flush()
-    violates(db, Review(product_id=p.id, user_id=u.id, rating=4))
+    db.add(Review(product_id=p.id, user_id=u.id, rating=5, reviewer_name="Test User")); db.flush()
+    violates(db, Review(product_id=p.id, user_id=u.id, rating=4, reviewer_name="Test User"))
 
 
 def test_newsletter_email_lowercase_unique(db):
@@ -186,6 +188,8 @@ def test_newsletter_email_lowercase_unique(db):
 
 
 def test_updated_at_changes_on_update(db):
+    if db.bind.dialect.name != "postgresql":
+        pytest.skip("This test uses PostgreSQL pg_sleep")
     p, *_ = make_product(db)
     before = p.updated_at
     db.execute(text("SELECT pg_sleep(0.01)"))

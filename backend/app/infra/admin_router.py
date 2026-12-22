@@ -34,10 +34,20 @@ def build_admin_router(infra, admin_dependency: Callable | None) -> APIRouter:
     router = APIRouter(tags=["admin-monitoring"], dependencies=[Depends(guard)])
 
     # ---------------------------------------------------------------- helpers
+    def _safe(fn, default):
+        try:
+            return fn()
+        except Exception:
+            return default
+
     def _overview() -> dict[str, Any]:
         r = rp.sync
-        act = tracking.active_counts(r, s.visitor_active_window_seconds)
-        perf = tracking.window_summary(r, 5)
+        act = _safe(lambda: tracking.active_counts(r, s.visitor_active_window_seconds),
+                    {"visitors_online": None, "users_online": None, "visitors_last_minute": None,
+                     "window_seconds": s.visitor_active_window_seconds})
+        perf = _safe(lambda: tracking.window_summary(r, 5),
+                     {k: None for k in ("requests", "requests_per_minute", "errors_4xx", "errors_5xx",
+                                        "error_rate_percent", "avg_ms", "p50_ms", "p95_ms", "p99_ms")})
         snap = system_stats.snapshot()
         out: dict[str, Any] = {
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -51,7 +61,7 @@ def build_admin_router(infra, admin_dependency: Callable | None) -> APIRouter:
                 "uptime_seconds": snap["uptime_seconds"],
             },
             "health": health.deep_health(s, rp, db),
-            "active_alerts": alerts.active_alerts(r),
+            "active_alerts": _safe(lambda: alerts.active_alerts(r), []),
         }
         try:
             b = db.business_summary_cached(5)
@@ -84,26 +94,32 @@ def build_admin_router(infra, admin_dependency: Callable | None) -> APIRouter:
         today = tracking.utcnow()
         days = [(today - timedelta(days=i)).strftime("%Y%m%d") for i in range(7)]
         return {
-            **tracking.active_counts(r, window_seconds),
-            "today": tracking.day_stats(r, days[0]),
-            "last_7_days": [{"day": d, **{k: v for k, v in tracking.day_stats(r, d).items() if k.startswith("unique")}} for d in days],
-            "hourly_requests": tracking.hourly_series(r, hours),
+            **_safe(lambda: tracking.active_counts(r, window_seconds),
+                     {"visitors_online": None, "users_online": None, "visitors_last_minute": None,
+                      "window_seconds": window_seconds}),
+            "today": _safe(lambda: tracking.day_stats(r, days[0]), None),
+            "last_7_days": _safe(lambda: [{"day": d, **{k: v for k, v in tracking.day_stats(r, d).items() if k.startswith("unique")}} for d in days], []),
+            "hourly_requests": _safe(lambda: tracking.hourly_series(r, hours), []),
         }
 
     @router.get("/traffic", summary="Request volume, status classes and bandwidth by hour")
     def traffic(hours: int = Query(24, ge=1, le=168)):
-        series = tracking.hourly_series(rp.sync, hours)
+        r = rp.sync
+        series = _safe(lambda: tracking.hourly_series(r, hours), [])
+        keys = ("requests", "2xx", "3xx", "4xx", "5xx", "bytes_in", "bytes_out")
+        totals = {k: (sum(h[k] for h in series) if series else None) for k in keys}
         return {
             "hours": hours,
-            "totals": {k: sum(h[k] for h in series) for k in ("requests", "2xx", "3xx", "4xx", "5xx", "bytes_in", "bytes_out")},
+            "totals": totals,
             "series": series,
-            "top_routes_today": tracking.day_stats(rp.sync, tracking.utcnow().strftime("%Y%m%d"))["top_routes"],
+            "top_routes_today": _safe(lambda: tracking.day_stats(r, tracking.utcnow().strftime("%Y%m%d"))["top_routes"], []),
         }
 
     @router.get("/system", summary="CPU, RAM, disk, network and bandwidth")
     def system():
         snap = system_stats.snapshot(s.backup_dir if s.backup_dir != "/" else None)
-        snap["bandwidth"] = system_stats.net_rates(rp.sync)
+        snap["bandwidth"] = _safe(lambda: system_stats.net_rates(rp.sync),
+                                  {"sent_per_sec": None, "recv_per_sec": None, "interval_seconds": None})
         snap["top_processes_by_memory"] = system_stats.top_processes(5)
         return snap
 
@@ -111,10 +127,12 @@ def build_admin_router(infra, admin_dependency: Callable | None) -> APIRouter:
     def api_performance(minutes: int = Query(60, ge=5, le=1440)):
         r = rp.sync
         return {
-            "summary": tracking.window_summary(r, minutes),
-            "series": tracking.minute_series(r, minutes),
-            "slowest_routes": tracking.route_table(r, minutes)[:15],
-            "recent_slow_requests": tracking.recent_events(r, "slow", 20),
+            "summary": _safe(lambda: tracking.window_summary(r, minutes),
+                             {k: None for k in ("requests", "requests_per_minute", "errors_4xx", "errors_5xx",
+                                                "error_rate_percent", "avg_ms", "p50_ms", "p95_ms", "p99_ms")}),
+            "series": _safe(lambda: tracking.minute_series(r, minutes), []),
+            "slowest_routes": _safe(lambda: tracking.route_table(r, minutes)[:15], []),
+            "recent_slow_requests": _safe(lambda: tracking.recent_events(r, "slow", 20), []),
         }
 
     @router.get("/database", summary="Connections, locks, long queries, table sizes")
@@ -141,11 +159,12 @@ def build_admin_router(infra, admin_dependency: Callable | None) -> APIRouter:
     def errors(limit: int = Query(50, ge=1, le=500)):
         r = rp.sync
         today = tracking.utcnow().strftime("%Y%m%d")
-        by_type = r.hgetall(f"{P}errors:count:{today}")
+        by_type = _safe(lambda: r.hgetall(f"{P}errors:count:{today}"), {})
+        summary = _safe(lambda: tracking.window_summary(r, 60), {"errors_5xx": None})
         return {
-            "last_hour_5xx": tracking.window_summary(r, 60)["errors_5xx"],
+            "last_hour_5xx": summary["errors_5xx"],
             "today_by_type": {k: int(v) for k, v in by_type.items()},
-            "recent": tracking.recent_events(r, "errors", limit),
+            "recent": _safe(lambda: tracking.recent_events(r, "errors", limit), []),
         }
 
     @router.get("/health", summary="Deep health check")
@@ -154,24 +173,32 @@ def build_admin_router(infra, admin_dependency: Callable | None) -> APIRouter:
 
     @router.get("/alerts", summary="Active and recent alerts")
     def alert_list(limit: int = Query(50, ge=1, le=200)):
-        return {"active": alerts.active_alerts(rp.sync), "recent": alerts.recent_alerts(rp.sync, limit)}
+        r = rp.sync
+        return {
+            "active": _safe(lambda: alerts.active_alerts(r), []),
+            "recent": _safe(lambda: alerts.recent_alerts(r, limit), []),
+        }
 
     @router.get("/rate-limits", summary="Requests rejected by the rate limiter")
     def rate_limits():
         r = rp.sync
         today = tracking.utcnow().strftime("%Y%m%d")
-        out = {}
-        for key in r.scan_iter(f"{P}rl:blocked:*"):
-            out[key.rsplit(":", 1)[-1]] = int(r.hget(key, today) or 0)
-        return {"blocked_today_by_rule": out}
+
+        def blocked() -> dict[str, int]:
+            out = {}
+            for key in r.scan_iter(f"{P}rl:blocked:*"):
+                out[key.rsplit(":", 1)[-1]] = int(r.hget(key, today) or 0)
+            return out
+
+        return {"blocked_today_by_rule": _safe(blocked, {})}
 
     @router.get("/backups", summary="Backup files and last results")
     def backups():
         r = rp.sync
         return {
             "files": backup.list_backups(s),
-            "last_ok": r.hgetall(f"{P}backup:last_ok"),
-            "history": [json.loads(x) for x in r.lrange(f"{P}backup:history", 0, 19)],
+            "last_ok": _safe(lambda: r.hgetall(f"{P}backup:last_ok"), {}),
+            "history": _safe(lambda: [json.loads(x) for x in r.lrange(f"{P}backup:history", 0, 19)], []),
         }
 
     @router.post("/backups/run", status_code=202, summary="Queue a backup now")
@@ -189,9 +216,10 @@ def build_admin_router(infra, admin_dependency: Callable | None) -> APIRouter:
     def jobs():
         r = rp.sync
         return {
-            "queues": {q: r.llen(q) for q in ("default", "email", "maintenance")},
+            "queues": _safe(lambda: {q: r.llen(q) for q in ("default", "email", "maintenance")},
+                            {"default": None, "email": None, "maintenance": None}),
             "worker": health.check_worker(rp),
-            "recent": tracking.recent_events(r, "jobs", 50),
+            "recent": _safe(lambda: tracking.recent_events(r, "jobs", 50), []),
         }
 
     return router

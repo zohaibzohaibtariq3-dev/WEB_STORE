@@ -114,20 +114,31 @@ def set_profile_picture(db: Session, user: User, file: UploadFile) -> User:
     data, _content_type, ext = read_image_upload(file)
     stored = get_storage().save(data, "avatars", ext)
     old = user.profile_picture_public_id
+    old_url = user.profile_picture_url
     user.profile_picture_url = stored.url
     user.profile_picture_public_id = stored.public_id
-    db.commit()
-    safe_delete(old)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        safe_delete(stored.public_id, stored.url)
+        raise
+    safe_delete(old, old_url)
     db.refresh(user)
     return user
 
 
 def remove_profile_picture(db: Session, user: User) -> User:
     old = user.profile_picture_public_id
+    old_url = user.profile_picture_url
     user.profile_picture_url = None
     user.profile_picture_public_id = None
-    db.commit()
-    safe_delete(old)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    safe_delete(old, old_url)
     db.refresh(user)
     return user
 
@@ -138,6 +149,7 @@ def delete_account(db: Session, user: User, password: str) -> None:
     if not verify_password(password, user.hashed_password):
         raise UnauthorizedError("Incorrect password", code="invalid_credentials")
     old_picture = user.profile_picture_public_id
+    old_picture_url = user.profile_picture_url
     token_repo.revoke_user_sessions(db, user.id)
     for model in (Address, Cart, Wishlist, Notification):
         db.execute(delete(model).where(model.user_id == user.id))
@@ -152,4 +164,4 @@ def delete_account(db: Session, user: User, password: str) -> None:
     user.is_active = False
     user.deleted_at = _now()
     db.commit()
-    safe_delete(old_picture)
+    safe_delete(old_picture, old_picture_url)

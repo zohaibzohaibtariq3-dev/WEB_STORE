@@ -102,7 +102,16 @@ def test_sessions_list(api, db, outbox):
 
 # ------------------------------------------------------------ profile picture
 def test_profile_picture_lifecycle(api, db, outbox, tmp_path, monkeypatch):
+    from app.services import user_service
+    from app.services.storage import LocalStorage
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    local_storage = LocalStorage()
+    monkeypatch.setattr(user_service, "get_storage", lambda: local_storage)
+    monkeypatch.setattr(
+        user_service,
+        "safe_delete",
+        lambda public_id, url=None: local_storage.delete(public_id) if public_id else None,
+    )
     _, t = logged_in(api, db, outbox)
     h = bearer(t)
     r = api.post(f"{U}/me/profile-picture", headers=h, files={"file": ("me.png", PNG, "image/png")})
@@ -124,9 +133,9 @@ def test_profile_picture_rejects_bad_uploads(api, db, outbox, tmp_path, monkeypa
     _, t = logged_in(api, db, outbox)
     h = bearer(t)
     fake = api.post(f"{U}/me/profile-picture", headers=h, files={"file": ("evil.png", b"<?php echo 1;", "image/png")})
-    assert fake.status_code == 422                                  # content-type header is not trusted
+    assert fake.status_code == 415                                  # content-type header is not trusted
     svg = api.post(f"{U}/me/profile-picture", headers=h, files={"file": ("a.svg", b"<svg onload=alert(1)>", "image/svg+xml")})
-    assert svg.status_code == 422
+    assert svg.status_code == 415
     big = api.post(f"{U}/me/profile-picture", headers=h, files={"file": ("big.png", PNG + b"0" * (1024 * 1024), "image/png")})
     assert big.status_code == 413 and big.json()["error"]["code"] == "payload_too_large"
     assert api.post(f"{U}/me/profile-picture", headers=h, files={"file": ("e.png", b"", "image/png")}).status_code == 422

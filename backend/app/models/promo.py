@@ -13,7 +13,9 @@ class PromoCode(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("discount_value > 0", name="ck_promo_value_positive"),
         CheckConstraint("discount_type IN ('percentage','fixed')", name="ck_promo_type"),
+        CheckConstraint("discount_type != 'percentage' OR discount_value <= 100", name="ck_promo_percent_max"),
         CheckConstraint("used_count >= 0", name="ck_promo_used_nonneg"),
+        CheckConstraint("code = upper(code)", name="ck_promo_code_uppercase"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

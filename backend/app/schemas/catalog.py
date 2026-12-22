@@ -144,6 +144,11 @@ class ImageOut(ORM):
     sort_order: int
 
 
+class ImageUpdate(BaseModel):
+    alt_text: Optional[str] = Field(default=None, max_length=200)
+    sort_order: Optional[int] = Field(default=None, ge=0)
+
+
 # ---------- Products ----------
 class ProductCreate(BaseModel):
     name: str = Field(min_length=2, max_length=200)
@@ -211,7 +216,9 @@ class ProductListItem(ORM):
     discount_percent: int
     primary_image_url: Optional[str]
     category_id: int
+    category_name: Optional[str] = None
     brand_id: Optional[int]
+    brand_name: Optional[str] = None
     gender: str
     dress_style: Optional[str]
     average_rating: Decimal
@@ -222,6 +229,13 @@ class ProductListItem(ORM):
     is_top_selling: bool
     colors: list[str]
     sizes: list[str]
+
+
+class AdminProductListItem(ProductListItem):
+    sku: str
+    status: str
+    stock_quantity: int
+    description: Optional[str] = None
 
 
 class ProductOut(ProductListItem):

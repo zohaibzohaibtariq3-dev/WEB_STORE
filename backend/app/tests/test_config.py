@@ -8,7 +8,9 @@ GOOD_KEY = "k" * 64
 
 
 def make(**kw):
-    return Settings(_env_file=None, DATABASE_URL=DB, SECRET_KEY=GOOD_KEY, **kw)
+    defaults = {"ALLOW_SQLITE": False, "TEST_DATABASE_URL": None}
+    defaults.update(kw)
+    return Settings(_env_file=None, DATABASE_URL=DB, SECRET_KEY=GOOD_KEY, **defaults)
 
 
 def test_url_normalized_to_psycopg():
@@ -30,7 +32,7 @@ def test_production_rejects_insecure_secret_and_debug():
 
 def test_non_postgres_url_rejected():
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, DATABASE_URL="sqlite:///x.db", SECRET_KEY=GOOD_KEY)
+        Settings(_env_file=None, DATABASE_URL="sqlite:///x.db", SECRET_KEY=GOOD_KEY, ALLOW_SQLITE=False)
 
 
 def test_testing_env_requires_and_uses_test_db():

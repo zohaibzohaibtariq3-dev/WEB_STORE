@@ -19,6 +19,7 @@ from app.core.database import Base, get_db
 from app.core.dependencies import get_current_user
 from app.models import catalog as m
 from app.routers.catalog import router as catalog_router
+from app.utils.error_handlers import register_exception_handlers
 
 TABLES = [m.Category.__table__, m.Brand.__table__, m.ProductColor.__table__, m.ProductSize.__table__,
           m.Product.__table__, m.ProductImage.__table__, m.ProductVariant.__table__]
@@ -27,8 +28,20 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 @pytest.fixture()
 def ctx(tmp_path, monkeypatch):
-    from app.utils import storage
-    monkeypatch.setattr(storage, "UPLOAD_DIR", tmp_path / "uploads")
+    from app.services import storage
+
+    class FakeStorage:
+        def save(self, data, folder, ext):
+            public_id = f"afriva/{folder}/test-image"
+            return SimpleNamespace(
+                url=f"https://res.cloudinary.com/test/image/upload/v1/{public_id}{ext}",
+                public_id=public_id,
+            )
+
+        def delete(self, public_id):
+            return {"result": "ok"}
+
+    monkeypatch.setattr(storage, "get_storage", lambda: FakeStorage())
     url = os.getenv("TEST_DATABASE_URL", "sqlite://")
     kwargs = {"connect_args": {"check_same_thread": False}, "poolclass": StaticPool} if url.startswith("sqlite") else {}
     engine = create_engine(url, **kwargs)
@@ -44,6 +57,7 @@ def ctx(tmp_path, monkeypatch):
             db.close()
 
     app = FastAPI()
+    register_exception_handlers(app)
     app.include_router(catalog_router, prefix="/api/v1")
     app.dependency_overrides[get_db] = _db
     state = SimpleNamespace(user=SimpleNamespace(is_admin=True))
@@ -234,4 +248,4 @@ def test_image_upload_validation_primary_and_removal(ctx):
     left = c.delete(f"{url}/{imgs[1]['id']}").json()["images"]
     assert len(left) == 1 and left[0]["is_primary"] is True
     assert c.delete(f"{url}/9999").status_code == 404
-    assert c.get(f"{B}/products/{p['id']}").json()["images"][0]["url"].startswith("/uploads/products/")
+    assert c.get(f"{B}/products/{p['id']}").json()["images"][0]["url"].startswith("https://res.cloudinary.com/test/")

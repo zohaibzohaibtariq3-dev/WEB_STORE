@@ -72,7 +72,7 @@ class OrderItemRead(ORMModel):
     size_name: str
     image_url: str | None
     quantity: int
-    original_price: Decimal
+    original_price: Decimal | None
     unit_price: Decimal
     line_discount: Decimal
     line_total: Decimal

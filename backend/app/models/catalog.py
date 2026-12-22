@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric,
-                        String, Text, UniqueConstraint, func)
+                        String, Text, UniqueConstraint, func, text)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -66,6 +66,7 @@ class Product(TimestampMixin, Base):
         CheckConstraint("discounted_price IS NULL OR (discounted_price >= 0 AND discounted_price < price)",
                         name="ck_products_discount_valid"),
         CheckConstraint("stock_quantity >= 0", name="ck_products_stock_nonneg"),
+        CheckConstraint("status IN ('draft', 'active', 'archived')", name="status_valid"),
         Index("ix_products_status_created", "status", "created_at"),
     )
 
@@ -118,6 +119,14 @@ class Product(TimestampMixin, Base):
         return self.images[0].url if self.images else None
 
     @property
+    def category_name(self) -> str | None:
+        return self.category.name if self.category else None
+
+    @property
+    def brand_name(self) -> str | None:
+        return self.brand.name if self.brand else None
+
+    @property
     def colors(self) -> list[str]:
         return sorted({v.color.name for v in self.variants})
 
@@ -129,13 +138,25 @@ class Product(TimestampMixin, Base):
 
 class ProductImage(Base):
     __tablename__ = "product_images"
+    __table_args__ = (
+        Index(
+            "uq_product_images_one_primary_per_product",
+            "product_id",
+            unique=True,
+            postgresql_where=text("is_primary"),
+            sqlite_where=text("is_primary"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
-    url: Mapped[str] = mapped_column(String(500))
+    # Keep the Python API name while mapping to the existing PostgreSQL column.
+    url: Mapped[str] = mapped_column("image_url", String(500))
+    public_id: Mapped[str | None] = mapped_column(String(255))
     alt_text: Mapped[str | None] = mapped_column(String(200))
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     product: Mapped[Product] = relationship(back_populates="images")
 

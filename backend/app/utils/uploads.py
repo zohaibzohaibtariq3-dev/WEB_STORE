@@ -2,7 +2,7 @@
 from fastapi import UploadFile
 
 from app.core.config import settings
-from app.utils.exceptions import PayloadTooLargeError, ValidationFailedError
+from app.utils.exceptions import PayloadTooLargeError, UnsupportedMediaTypeError, ValidationFailedError
 
 EXT_BY_TYPE = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 
@@ -27,5 +27,5 @@ def read_image_upload(file: UploadFile, max_mb: int | None = None) -> tuple[byte
         raise ValidationFailedError("Uploaded file is empty")
     content_type = sniff_image_type(data)
     if content_type is None:
-        raise ValidationFailedError("Only JPEG, PNG or WebP images are allowed")
+        raise UnsupportedMediaTypeError("Only JPEG, PNG or WebP images are allowed")
     return data, content_type, EXT_BY_TYPE[content_type]

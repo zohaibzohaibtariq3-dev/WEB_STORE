@@ -14,7 +14,7 @@ from app.models.returns import ACTIVE_RETURN_STATUSES, RETURN_REASONS, ReturnIma
 from app.schemas.returns import (EligibilityItem, EligibilityOut, ReturnCreate, ReturnPolicyOut)
 from app.services import events, order_service, payment_service
 from app.services.pricing import money
-from app.utils.storage import delete_image, save_image
+from app.services.storage import delete_image, save_image_asset
 
 MAX_IMAGES = 5
 _LOAD = (selectinload(ReturnRequest.items).selectinload(ReturnItem.order_item), selectinload(ReturnRequest.images),
@@ -78,6 +78,11 @@ def eligibility(db: Session, user_id, order_id: int) -> EligibilityOut:
 
 def refund_amount(order: Order, pairs: list[tuple[OrderItem, int]]) -> Decimal:
     """Item value minus the items' proportional share of the order's promo discount. Delivery fee is not refunded."""
+    if order.product_discount is None or order.promo_discount is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This legacy order has no verified discount breakdown; contact support before calculating a refund",
+        )
     items_value = sum((Decimal(i.unit_price) * q for i, q in pairs), Decimal("0"))
     goods_total = Decimal(order.subtotal) - Decimal(order.product_discount)
     if goods_total <= 0 or items_value <= 0:
@@ -117,6 +122,9 @@ def list_returns(db: Session, user_id, page: int, page_size: int, status_filter:
 
 # ---------------- customer actions ----------------
 def create_return(db: Session, user_id, data: ReturnCreate) -> ReturnRequest:
+    # Serialize returnable-quantity checks for the whole order. Without this lock,
+    # two requests could both observe the same remaining quantity and over-return.
+    db.scalar(select(Order.id).where(Order.id == data.order_id, Order.user_id == user_id).with_for_update())
     order = order_service.get_order(db, data.order_id, user_id=user_id)
     reason, _, used = _check_eligibility(db, order)
     if reason:
@@ -149,17 +157,24 @@ def add_images(db: Session, user_id, return_id: int, files: list[UploadFile]) ->
         raise HTTPException(status.HTTP_409_CONFLICT, "Evidence can only be added while the request is pending review")
     if len(ret.images) + len(files) > MAX_IMAGES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"At most {MAX_IMAGES} images per return request")
-    saved: list[str] = []
+    saved = []
     try:
         for f in files:
-            saved.append(save_image(f, "returns"))
-    except HTTPException:
-        for u in saved:
-            delete_image(u)
+            saved.append(save_image_asset(f, "returns"))
+    except Exception:
+        db.rollback()
+        for image in saved:
+            delete_image(image.url, image.public_id)
         raise
-    for url in saved:
-        ret.images.append(ReturnImage(url=url))
-    db.commit()
+    for image in saved:
+        ret.images.append(ReturnImage(url=image.url, storage_public_id=image.public_id))
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        for image in saved:
+            delete_image(image.url, image.public_id)
+        raise
     return get_return(db, return_id, user_id)
 
 
@@ -185,7 +200,7 @@ def request_cancelled_order_refund(db: Session, user_id, order_id: int) -> Refun
     order = order_service.get_order(db, order_id, user_id=user_id)
     if order.status != "cancelled":
         raise HTTPException(status.HTTP_409_CONFLICT, "Refund requests this way are only for cancelled orders")
-    payment = _paid_payment(order)
+    payment = _lock_payment_for_refund(db, _paid_payment(order))
     if payment is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "There is no confirmed payment on this order to refund")
     remaining = _refundable(payment)
@@ -208,6 +223,16 @@ def _paid_payment(order: Order) -> Payment | None:
 def _refundable(payment: Payment) -> Decimal:
     taken = sum((r.amount for r in payment.refunds if r.status in ("pending", "completed")), Decimal("0"))
     return money(payment.amount) - money(taken)
+
+
+def _lock_payment_for_refund(db: Session, payment: Payment | None) -> Payment | None:
+    if payment is None:
+        return None
+    return db.scalar(
+        select(Payment).where(Payment.id == payment.id).with_for_update()
+        .options(selectinload(Payment.refunds))
+        .execution_options(populate_existing=True)
+    )
 
 
 def _set(db: Session, ret: ReturnRequest, new_status: str, note: str | None):
@@ -239,13 +264,16 @@ def reject(db: Session, return_id: int, note: str) -> ReturnRequest:
 def receive(db: Session, return_id: int, restock: bool, note: str | None, actor_id) -> ReturnRequest:
     """Goods are back: restock (optional), create the pending refund, and mark the order returned if everything came back."""
     ret = get_return(db, return_id)
+    # Refresh under a row lock so parallel receive requests cannot issue a
+    # duplicate refund or restock the same returned quantities twice.
+    db.refresh(ret, with_for_update=True)
     if ret.status != "approved":
         raise HTTPException(status.HTTP_409_CONFLICT, "Only approved returns can be marked as received")
     order = order_service.get_order(db, ret.order_id)
     pairs = [(i.order_item, i.quantity) for i in ret.items]
     amount = refund_amount(order, pairs)
     if amount > 0:
-        payment = _paid_payment(order)
+        payment = _lock_payment_for_refund(db, _paid_payment(order))
         if payment is None:
             raise HTTPException(status.HTTP_409_CONFLICT,
                                 "No confirmed payment found for this order, so a refund cannot be created yet")

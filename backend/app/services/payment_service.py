@@ -164,7 +164,7 @@ def handle_webhook(db: Session, provider_name: str, headers, raw_body: bytes) ->
     except IntegrityError:
         return {"status": "duplicate"}
 
-    payment = db.scalar(select(Payment).where(Payment.reference == event.reference)
+    payment = db.scalar(select(Payment).where(Payment.reference == event.reference).with_for_update()
                         .options(selectinload(Payment.order)))
     if payment is None or payment.provider != provider_name:
         record.outcome = "ignored: unknown reference"
@@ -260,7 +260,14 @@ def _refunded_total(payment: Payment, statuses=("completed",)) -> Decimal:
 
 
 def create_refund(db: Session, payment_id: int, data: RefundCreate, actor_id) -> Refund:
-    payment = _load_payment(db, payment_id)
+    # Serialize balance checks for this payment so concurrent refunds cannot
+    # both spend the same refundable balance. The row lock is held to commit.
+    payment = db.scalar(
+        select(Payment).where(Payment.id == payment_id).with_for_update()
+        .options(selectinload(Payment.order), selectinload(Payment.refunds))
+    )
+    if payment is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Payment not found")
     if payment.status not in ("paid", "partially_refunded"):
         raise HTTPException(status.HTTP_409_CONFLICT, "Only paid payments can be refunded")
     remaining = money(payment.amount) - _refunded_total(payment, ("completed", "pending"))
@@ -274,16 +281,27 @@ def create_refund(db: Session, payment_id: int, data: RefundCreate, actor_id) ->
 
 
 def complete_refund(db: Session, refund_id: int, provider_reference: str | None) -> Refund:
-    refund = db.scalar(select(Refund).where(Refund.id == refund_id).options(
-        selectinload(Refund.payment).selectinload(Payment.refunds), selectinload(Refund.payment).selectinload(Payment.order)))
-    if refund is None:
+    payment_id = db.scalar(select(Refund.payment_id).where(Refund.id == refund_id))
+    if payment_id is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Refund not found")
+    # Always lock the payment before the refund row; create_refund uses the same
+    # lock order, so competing completions see a consistent aggregate balance.
+    payment = db.scalar(
+        select(Payment).where(Payment.id == payment_id).with_for_update()
+        .options(selectinload(Payment.refunds), selectinload(Payment.order))
+        .execution_options(populate_existing=True)
+    )
+    refund = db.scalar(
+        select(Refund).where(Refund.id == refund_id).with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if refund is None or payment is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Refund not found")
     if refund.status != "pending":
         raise HTTPException(status.HTTP_409_CONFLICT, f"Refund is already {refund.status}")
     refund.status = "completed"
     refund.completed_at = _utcnow()
     refund.provider_reference = provider_reference
-    payment = refund.payment
     full = _refunded_total(payment) >= money(payment.amount)
     payment.status = "refunded" if full else "partially_refunded"
     payment.order.payment_status = payment.status

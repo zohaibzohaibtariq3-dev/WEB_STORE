@@ -2,6 +2,7 @@
 import itertools
 from contextlib import contextmanager
 from decimal import Decimal
+from sqlalchemy import text
 
 from app.models import (Address, Brand, Category, Country, Order, PaymentMethod, Product,
                         ProductColor, ProductSize, ProductVariant, Role, User)
@@ -9,6 +10,27 @@ from app.models.enums import PaymentMethodType
 
 _n = itertools.count(1)
 _country_n = itertools.count(1)
+
+
+def seed_postgres_api_rows(engine):
+    """Seed FK targets for API tests that use mocked users with fixed IDs."""
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO roles (id, name) VALUES (1, 'customer'), (2, 'admin')"))
+        connection.execute(text(
+            "INSERT INTO countries (id, name, iso2, iso3, dial_code) "
+            "VALUES (1, 'Pakistan', 'PK', 'PAK', '+92')"
+        ))
+        connection.execute(text(
+            "INSERT INTO users (id, email, username, account_type, hashed_password, role_id, is_active, is_email_verified) "
+            "VALUES (1, 'alice@example.com', 'alice', 'personal', 'test-hash', 1, true, true), "
+            "(2, 'bob@example.com', 'bob', 'personal', 'test-hash', 1, true, true), "
+            "(99, 'admin@example.com', 'root', 'personal', 'test-hash', 2, true, true)"
+        ))
+        for table in ("roles", "countries", "users"):
+            connection.execute(text(
+                f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+                f"GREATEST((SELECT COALESCE(MAX(id), 1) FROM {table}), 1), true)"
+            ))
 
 
 def uid() -> int:

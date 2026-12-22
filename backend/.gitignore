@@ -6,3 +6,12 @@ __pycache__/
 .pytest_cache/
 uploads/*
 !uploads/.gitkeep
+# Local secrets and developer-only settings
+.env.*
+!.env.example
+
+# Database dumps, file backups, and credential-bearing audit output
+*.dump
+*.bak
+backend_backup_*/
+cloudinary_full_audit.txt

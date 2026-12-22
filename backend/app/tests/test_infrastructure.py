@@ -76,12 +76,13 @@ def test_cloudinary_adapter_calls_sdk_correctly(monkeypatch):
         monkeypatch.setattr(settings, k, "x")
     assert isinstance(storage.get_storage(), storage.CloudinaryStorage)
     with mock.patch("cloudinary.uploader.upload", return_value={"secure_url": "https://c/x.png", "public_id": "afriva/avatars/x"}) as up, \
-         mock.patch("cloudinary.uploader.destroy") as destroy:
+         mock.patch("cloudinary.uploader.destroy", return_value={"result": "ok"}) as destroy:
         s = storage.get_storage()
         f = s.save(b"png", "avatars", ".png")
         s.delete(f.public_id)
     assert f.url == "https://c/x.png" and up.call_args.kwargs["folder"] == "afriva/avatars"
-    destroy.assert_called_once_with("afriva/avatars/x", resource_type="image")
+    destroy.assert_called_once_with("afriva/avatars/x", resource_type="image",
+                                     timeout=storage.CLOUDINARY_TIMEOUT_SECONDS)
 
 
 def test_upload_reader_limits(monkeypatch):
@@ -93,6 +94,113 @@ def test_upload_reader_limits(monkeypatch):
         read_image_upload(UploadFile(BytesIO(b"hello"), filename="a.png"))
     with pytest.raises(PayloadTooLargeError):
         read_image_upload(UploadFile(BytesIO(png + b"0" * 2_000_000), filename="a.png"), max_mb=1)
+
+
+def test_storage_upload_and_delete_preserve_cloudinary_public_id(monkeypatch):
+    from io import BytesIO
+
+    from fastapi import UploadFile
+
+    deleted = []
+
+    class FakeStorage:
+        def save(self, data, folder, ext):
+            assert data.startswith(b"\x89PNG\r\n\x1a\n")
+            assert (folder, ext) == ("products", ".png")
+            return storage.StoredFile(
+                "https://res.cloudinary.com/demo/image/upload/v123/afriva/products/test.png",
+                "afriva/products/test",
+            )
+
+        def delete(self, public_id):
+            deleted.append(public_id)
+            return {"result": "ok"}
+
+    monkeypatch.setattr(storage, "get_storage", lambda: FakeStorage())
+    monkeypatch.setattr(
+        storage.CloudinaryStorage,
+        "delete",
+        lambda _self, public_id: deleted.append(public_id),
+    )
+    png = b"\x89PNG\r\n\x1a\n" + b"test"
+    uploaded = storage.save_image_asset(UploadFile(BytesIO(png), filename="test.png"), "products")
+    assert uploaded.public_id == "afriva/products/test"
+    storage.delete_image(uploaded.url, uploaded.public_id)
+    assert deleted == ["afriva/products/test"]
+
+
+def test_local_storage_deletes_absolute_upload_url(monkeypatch, tmp_path):
+    monkeypatch.setattr(storage.settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(storage.settings, "BACKEND_URL", "http://localhost:8000")
+    stored = storage.LocalStorage().save(b"test", "products", ".png")
+    assert (tmp_path / stored.public_id).is_file()
+    storage.delete_image(stored.url)
+    assert not (tmp_path / stored.public_id).exists()
+
+
+def test_redis_rate_limit_outage_uses_local_fallback():
+    import asyncio
+
+    from app.infra.middleware import InfraMiddleware
+    from app.infra.rate_limit import RateLimiter, build_rules
+    from app.infra.redis_client import RedisProvider
+    from app.infra.settings import InfraSettings
+
+    class UnavailableRedis:
+        def __init__(self):
+            self.calls = 0
+
+        def pipeline(self, **_kwargs):
+            self.calls += 1
+            return self
+
+        def set(self, *_args, **_kwargs):
+            return self
+
+        def incr(self, *_args, **_kwargs):
+            return self
+
+        def ttl(self, *_args, **_kwargs):
+            return self
+
+        async def execute(self):
+            raise ConnectionError("Redis unavailable")
+
+    settings = InfraSettings(_env_file=None, secret_key="k" * 64, rate_limit_enabled=True)
+    redis = RedisProvider(settings, async_client=UnavailableRedis())
+    limiter = RateLimiter(build_rules([
+        {"name": "login", "pattern": r"/auth/login", "limit": 1, "window": 60},
+    ]), default=(10, 60))
+    app_calls = []
+
+    async def app(scope, receive, send):
+        app_calls.append(scope["path"])
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    middleware = InfraMiddleware(app, settings, redis, limiter)
+    scope = {
+        "type": "http", "method": "POST", "path": "/api/v1/auth/login", "headers": [],
+        "client": ("127.0.0.1", 12345), "query_string": b"", "scheme": "http",
+        "server": ("testserver", 80), "http_version": "1.1",
+    }
+
+    async def request():
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        await middleware(scope, receive, send)
+        return next(m["status"] for m in sent if m["type"] == "http.response.start")
+
+    assert asyncio.run(request()) == 200
+    assert asyncio.run(request()) == 429
+    assert app_calls == ["/api/v1/auth/login"]
+    assert redis.aio.calls == 1
 
 
 def test_real_smtp_delivery(monkeypatch):

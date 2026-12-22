@@ -83,7 +83,7 @@ class OrderItemOut(ORM):
     color: Optional[str]
     size: Optional[str]
     image_url: Optional[str]
-    original_price: Decimal
+    original_price: Optional[Decimal]
     unit_price: Decimal
     quantity: int
     line_total: Decimal
@@ -111,8 +111,8 @@ class OrderListItem(ORM):
 
 class OrderOut(OrderListItem):
     subtotal: Decimal
-    product_discount: Decimal
-    promo_discount: Decimal
+    product_discount: Optional[Decimal]
+    promo_discount: Optional[Decimal]
     discount_total: Decimal
     delivery_fee: Decimal
     promo_code: Optional[str]

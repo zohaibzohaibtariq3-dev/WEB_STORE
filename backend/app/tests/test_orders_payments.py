@@ -26,6 +26,7 @@ from app.routers.catalog import router as catalog_router
 from app.routers.commerce import router as commerce_router
 from app.routers.shopping import router as shopping_router
 from app.services import events
+from app.tests.factories import seed_postgres_api_rows
 
 B = "/api/v1"
 SECRET = "whsec_test_secret"
@@ -64,6 +65,7 @@ def env(monkeypatch):
     else:
         Base.metadata.drop_all(engine)
         Base.metadata.create_all(engine)
+        seed_postgres_api_rows(engine)
     Session = sessionmaker(bind=engine, expire_on_commit=False)
 
     def _db():
