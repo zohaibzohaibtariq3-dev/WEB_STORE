@@ -24,3 +24,9 @@ pycountry==26.2.16
 phonenumbers==9.0.45
 cloudinary==1.47.0
 aiosmtpd==1.4.6
+
+# --- Infrastructure: monitoring, Redis, background workers ---
+prometheus-client==0.26.0
+psutil==7.2.2
+redis==8.2.0
+celery==5.7.0

@@ -1,0 +1,17 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+uploads/
+.pytest_cache/
+app/tests/
+backend_backup_*/
+*.dump
+*.bak
+AFRIVA_*.md
+cloudinary_audit.txt
+cloudinary_full_audit.txt
+image_audit.txt
+.vercel/
