@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import ProductReviews from './ProductReviews'
-import { productDetails, returnPolicy } from '../../data/productData'
+import { returnPolicy as fallbackReturnPolicy } from '../../data/productData'
+import { returnsApi } from '../../api/returnsApi'
 
 const TABS = [
   { id: 'details', label: 'Product Details' },
@@ -23,8 +24,25 @@ function TextPanel({ title, paragraphs }) {
   )
 }
 
-export default function ProductTabs({ productName, totalCount, onReviewSubmitted }) {
+export default function ProductTabs({ product, totalCount, onReviewSubmitted }) {
   const [active, setActive] = useState('details')
+  const [policyParagraphs, setPolicyParagraphs] = useState(fallbackReturnPolicy)
+
+  useEffect(() => {
+    returnsApi.getPolicy()
+      .then((pol) => {
+        if (pol?.window_days) {
+          const lines = [
+            `Returns are accepted within ${pol.window_days} days of delivery for eligible items in unworn, original condition with tags attached.`,
+            ...(pol.instructions ? [pol.instructions] : []),
+          ]
+          if (lines.length > 0) setPolicyParagraphs(lines)
+        }
+      })
+      .catch(() => { /* keep fallback */ })
+  }, [])
+
+  const detailsParagraphs = product?.description ? [product.description] : []
 
   return (
     <section className="mt-10 lg:mt-14">
@@ -53,17 +71,20 @@ export default function ProductTabs({ productName, totalCount, onReviewSubmitted
       </div>
 
       <div id={`panel-${active}`} role="tabpanel" aria-labelledby={`tab-${active}`}>
-        {active === 'details' && <TextPanel title="Product Details" paragraphs={productDetails} />}
+        {active === 'details' && (detailsParagraphs.length
+          ? <TextPanel title="Product Details" paragraphs={detailsParagraphs} />
+          : <p className="mt-6 text-[14px] text-black/50 lg:mt-8 lg:text-[16px]">No description has been provided for this product yet.</p>)}
         {active === 'reviews' && (
           <div className="mt-6 lg:mt-8">
             <ProductReviews
-              productName={productName}
+              productId={product?.id}
+              productName={product?.name}
               totalCount={totalCount}
               onSubmitted={onReviewSubmitted}
             />
           </div>
         )}
-        {active === 'returns' && <TextPanel title="Return Policy" paragraphs={returnPolicy} />}
+        {active === 'returns' && <TextPanel title="Return Policy" paragraphs={policyParagraphs} />}
       </div>
     </section>
   )

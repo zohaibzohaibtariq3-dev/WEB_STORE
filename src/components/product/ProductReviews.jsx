@@ -1,23 +1,22 @@
-import { useMemo, useState } from 'react'
-import { ChevronDown, MoreHorizontal, SlidersHorizontal } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { ChevronDown, SlidersHorizontal } from 'lucide-react'
 import Stars from '../home/Stars'
 import ReviewModal from '../notifications/ReviewModal'
-import { moreProductReviews, productReviews } from '../../data/productData'
+import { engagementApi } from '../../api/engagementApi'
+import { resolveMediaUrl } from '../../api/client'
+import { useAuth } from '../../context/AuthContext'
+import { useToast } from '../../context/ToastContext'
 
 function ReviewCard({ review }) {
   return (
     <article className="rounded-[20px] border border-black/10 px-6 py-6 lg:px-8 lg:py-7">
       <div className="flex items-start justify-between">
         <Stars rating={review.rating} size={20} />
-        {review.images && (
-          <button type="button" aria-label="More options" className="cursor-pointer text-black/40">
-            <MoreHorizontal size={20} />
-          </button>
-        )}
       </div>
       <h3 className="mt-3 text-[18px] font-bold text-black lg:text-[20px]">{review.name}</h3>
       <p className="mt-2 text-[14px] leading-relaxed text-black/60 lg:text-[16px]">&ldquo;{review.text}&rdquo;</p>
-      {review.images && (
+      {review.images && review.images.length > 0 && (
         <div className="mt-3 flex gap-2">
           {review.images.map((src, i) => (
             <img key={i} src={src} alt="" className="h-14 w-14 rounded-[8px] object-cover lg:h-16 lg:w-16" />
@@ -35,54 +34,112 @@ const sorters = {
   lowest: (list) => [...list].sort((a, b) => a.rating - b.rating),
 }
 
-export default function ProductReviews({ productName, totalCount, onSubmitted }) {
-  const [reviews, setReviews] = useState(productReviews)
-  const [loadedMore, setLoadedMore] = useState(false)
+function mapReview(r) {
+  return {
+    id: r.id,
+    name: r.reviewer_name || 'Verified Customer',
+    rating: Number(r.rating || 5),
+    text: r.body || r.title || 'Great product!',
+    date: r.created_at
+      ? new Date(r.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+      : '',
+    images: (r.images || []).map((img) => resolveMediaUrl(img.url || img)).filter(Boolean),
+  }
+}
+
+export default function ProductReviews({ productId, productName, totalCount = 0, onSubmitted }) {
+  const { isAuthenticated } = useAuth()
+  const toast = useToast()
+  const navigate = useNavigate()
+
+  const [reviews, setReviews] = useState([])
+  const [total, setTotal] = useState(totalCount)
+  const [page, setPage] = useState(1)
+  const [pages, setPages] = useState(1)
+  const [loading, setLoading] = useState(true)
   const [sort, setSort] = useState('latest')
   const [modalOpen, setModalOpen] = useState(false)
 
+  useEffect(() => {
+    if (!productId) {
+      setLoading(false)
+      return
+    }
+    let active = true
+    setLoading(true)
+    engagementApi
+      .getProductReviews(productId, { page: 1, page_size: 6 })
+      .then((res) => {
+        if (!active) return
+        setReviews((res.items || []).map(mapReview))
+        setTotal(Number(res.total || 0))
+        setPage(1)
+        setPages(Number(res.pages || 1))
+      })
+      .catch(() => {
+        if (active) setReviews([])
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => { active = false }
+  }, [productId])
+
   const sorted = useMemo(() => sorters[sort](reviews), [reviews, sort])
-  // Deal cards alternately into two columns (matches the design's masonry layout).
   const left = sorted.filter((_, i) => i % 2 === 0)
   const right = sorted.filter((_, i) => i % 2 === 1)
 
-  const loadMore = () => {
-    setReviews((prev) => [...prev, ...moreProductReviews])
-    setLoadedMore(true)
+  async function loadMore() {
+    if (!productId || page >= pages) return
+    const nextPage = page + 1
+    try {
+      const res = await engagementApi.getProductReviews(productId, { page: nextPage, page_size: 6 })
+      setReviews((prev) => [...prev, ...(res.items || []).map(mapReview)])
+      setPage(nextPage)
+      setPages(Number(res.pages || 1))
+    } catch (err) {
+      toast.error(err.message || 'Could not load more reviews')
+    }
   }
 
-  const submit = ({ rating, text, images }) => {
-    setReviews((prev) => [
-      {
-        id: Date.now(),
-        name: 'You',
+  async function submit({ rating, text }) {
+    if (!isAuthenticated) {
+      toast.error('Please log in to write a review.')
+      navigate('/login')
+      return
+    }
+    try {
+      const created = await engagementApi.createReview({
+        product_id: productId,
         rating,
-        text: text || 'Great product!',
-        date: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
-        images: images.length ? images.map((f) => URL.createObjectURL(f)) : undefined,
-      },
-      ...prev,
-    ])
-    setSort('latest')
-    setModalOpen(false)
-    onSubmitted?.()
+        body: text || 'Great product!',
+      })
+      setReviews((prev) => [mapReview(created), ...prev])
+      setTotal((t) => t + 1)
+      setSort('latest')
+      setModalOpen(false)
+      onSubmitted?.()
+    } catch (err) {
+      toast.error(err.message || 'Could not submit review')
+    }
   }
 
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3 lg:mt-8">
         <h2 className="whitespace-nowrap text-[20px] font-bold text-black lg:text-[24px]">
-          All Reviews <span className="text-[14px] font-normal text-black/60 lg:text-[16px]">({totalCount + reviews.length - productReviews.length})</span>
+          All Reviews <span className="text-[14px] font-normal text-black/60 lg:text-[16px]">({total})</span>
         </h2>
         <div className="flex items-center gap-2 lg:gap-3">
           <button
             type="button"
             aria-label="Filter reviews"
+            onClick={() => setSort((s) => (s === 'latest' ? 'highest' : 'latest'))}
             className="flex h-[40px] w-[40px] cursor-pointer items-center justify-center rounded-full bg-[#F0F0F0] lg:h-[48px] lg:w-[48px]"
           >
             <SlidersHorizontal size={18} />
           </button>
-          <label className="relative hidden h-[40px] items-center sm:flex rounded-full bg-[#F0F0F0] lg:h-[48px]">
+          <label className="relative hidden h-[40px] items-center rounded-full bg-[#F0F0F0] sm:flex lg:h-[48px]">
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value)}
@@ -97,7 +154,14 @@ export default function ProductReviews({ productName, totalCount, onSubmitted })
           </label>
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={() => {
+              if (!isAuthenticated) {
+                toast.error('Please log in to write a review.')
+                navigate('/login')
+                return
+              }
+              setModalOpen(true)
+            }}
             className="h-[40px] cursor-pointer whitespace-nowrap rounded-full bg-black px-4 text-[13px] font-medium text-white transition hover:bg-black/80 lg:h-[48px] lg:px-7 lg:text-[16px]"
           >
             Write a Review
@@ -105,26 +169,39 @@ export default function ProductReviews({ productName, totalCount, onSubmitted })
         </div>
       </div>
 
-      {/* Mobile: single column. md+: two independent columns */}
-      <div className="mt-6 flex flex-col gap-4 md:hidden">
-        {sorted.map((r) => (
-          <ReviewCard key={r.id} review={r} />
-        ))}
-      </div>
-      <div className="mt-6 hidden items-start gap-5 md:flex lg:mt-8">
-        <div className="flex flex-1 flex-col gap-4 lg:gap-5">
-          {left.map((r) => (
-            <ReviewCard key={r.id} review={r} />
+      {loading ? (
+        <div className="mt-6 grid gap-4 md:grid-cols-2">
+          {[0, 1].map((i) => (
+            <div key={i} className="h-40 animate-pulse rounded-[20px] bg-black/5" />
           ))}
         </div>
-        <div className="flex flex-1 flex-col gap-4 lg:gap-5">
-          {right.map((r) => (
-            <ReviewCard key={r.id} review={r} />
-          ))}
-        </div>
-      </div>
+      ) : sorted.length === 0 ? (
+        <p className="mt-8 rounded-[20px] border border-black/10 p-8 text-center text-[14px] text-black/50">
+          No reviews yet for {productName}. Be the first to share your experience!
+        </p>
+      ) : (
+        <>
+          <div className="mt-6 flex flex-col gap-4 md:hidden">
+            {sorted.map((r) => (
+              <ReviewCard key={r.id} review={r} />
+            ))}
+          </div>
+          <div className="mt-6 hidden items-start gap-5 md:flex lg:mt-8">
+            <div className="flex flex-1 flex-col gap-4 lg:gap-5">
+              {left.map((r) => (
+                <ReviewCard key={r.id} review={r} />
+              ))}
+            </div>
+            <div className="flex flex-1 flex-col gap-4 lg:gap-5">
+              {right.map((r) => (
+                <ReviewCard key={r.id} review={r} />
+              ))}
+            </div>
+          </div>
+        </>
+      )}
 
-      {!loadedMore && (
+      {page < pages && (
         <div className="mt-8 flex justify-center lg:mt-9">
           <button
             type="button"

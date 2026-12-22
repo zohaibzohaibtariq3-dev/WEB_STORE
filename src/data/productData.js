@@ -116,4 +116,7 @@ export const productDetails = [
   'Not only does this t-shirt serve as a wardrobe staple, but it also embodies a lifestyle choice\u2014one that encourages you to embrace your uniqueness and express your individuality. Each time you wear the One Life Graphic T-shirt, you\u2019re not just making a fashion statement; you\u2019re sharing a philosophy that celebrates the journey of life. Make it a part of your collection and let it remind you and those around you that every moment counts, and it\u2019s up to you to make the most of it.',
 ]
 
-export const returnPolicy = productDetails
+export const returnPolicy = [
+  'Returns are accepted within 14 days of delivery for eligible items in unworn, original condition with tags attached.',
+  'To start a return, open the order in your account and submit a return request with the reason and any photos requested. Approved returns are refunded after the item is received and inspected.',
+]

@@ -1,19 +1,39 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Bell } from 'lucide-react'
 import NotificationPanel from './NotificationPanel'
 import ReviewModal from './ReviewModal'
-import AlertToast from '../common/AlertToast'
-import { initialNotifications } from '../../data/notificationsData'
+import { engagementApi } from '../../api/engagementApi'
+import { useAuth } from '../../context/AuthContext'
+import { useToast } from '../../context/ToastContext'
 
-/**
- * Bell icon + notifications dropdown + review modal + success alert.
- */
 export default function NotificationBell() {
+  const { isAuthenticated } = useAuth()
+  const toast = useToast()
   const [open, setOpen] = useState(false)
-  const [items, setItems] = useState(initialNotifications)
+  const [items, setItems] = useState([])
   const [reviewing, setReviewing] = useState(null)
-  const [toast, setToast] = useState(false)
   const ref = useRef(null)
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setItems([])
+      return
+    }
+    engagementApi
+      .getNotifications({ page: 1, page_size: 10 })
+      .then((res) => {
+        const mapped = (res?.items || []).map((n) => ({
+          id: n.id,
+          title: n.title,
+          message: n.message,
+          unread: !n.is_read,
+          time: n.created_at ? new Date(n.created_at).toLocaleDateString() : '',
+          seller: n.title,
+        }))
+        setItems(mapped)
+      })
+      .catch(() => { /* ignore */ })
+  }, [isAuthenticated])
 
   useEffect(() => {
     if (!open) return undefined
@@ -30,15 +50,29 @@ export default function NotificationBell() {
   }, [open])
 
   const hasUnread = items.some((n) => n.unread)
-  const markRead = (id) => setItems((prev) => prev.map((n) => (n.id === id ? { ...n, unread: false } : n)))
-  const closeToast = useCallback(() => setToast(false), [])
+
+  const markRead = async (id) => {
+    setItems((prev) => prev.map((n) => (n.id === id ? { ...n, unread: false } : n)))
+    try {
+      await engagementApi.markNotificationRead(id)
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const markAllRead = async () => {
+    setItems((prev) => prev.map((n) => ({ ...n, unread: false })))
+    try {
+      await engagementApi.markAllNotificationsRead()
+    } catch {
+      /* ignore */
+    }
+  }
 
   const handleSubmit = () => {
-    setItems((prev) =>
-      prev.map((n) => (n.id === reviewing.id ? { ...n, unread: false, reviewed: true } : n)),
-    )
+    if (reviewing) markRead(reviewing.id)
     setReviewing(null)
-    setToast(true)
+    toast.success('Thanks for your valuable feedback!')
   }
 
   return (
@@ -59,7 +93,7 @@ export default function NotificationBell() {
       {open && (
         <NotificationPanel
           items={items}
-          onMarkAllRead={() => setItems((prev) => prev.map((n) => ({ ...n, unread: false })))}
+          onMarkAllRead={markAllRead}
           onReview={(n) => {
             setOpen(false)
             setReviewing(n)
@@ -74,7 +108,6 @@ export default function NotificationBell() {
         sellerName={reviewing?.seller}
         onSubmit={handleSubmit}
       />
-      <AlertToast open={toast} message="Thanks for your valuable feedback 😍" onClose={closeToast} />
     </div>
   )
 }

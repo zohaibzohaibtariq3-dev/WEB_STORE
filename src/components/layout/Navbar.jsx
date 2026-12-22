@@ -1,20 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ChevronDown, Heart, LogOut, Menu, Search, ShoppingCart, UserCircle, X } from 'lucide-react'
+import { ChevronDown, Heart, LogIn, LogOut, Menu, Package, Search, ShoppingCart, UserCircle, X } from 'lucide-react'
 import BrandLogo from '../common/BrandLogo'
 import defaultAvatar from '../../assets/default-avatar.png'
 import NotificationBell from '../notifications/NotificationBell'
 import MobileSidebar from './MobileSidebar'
-import { currentUser } from '../../data/notificationsData'
+import { useAuth } from '../../context/AuthContext'
+import { useCart } from '../../context/CartContext'
+import { useWishlist } from '../../context/WishlistContext'
+import { resolveMediaUrl } from '../../api/client'
+import { catalogApi } from '../../api/catalogApi'
 
 export default function Navbar() {
   const [open, setOpen] = useState(false)
-  // Mobile-only panel under the header: null | 'menu' | 'search'
   const [panel, setPanel] = useState(null)
   const [shopOpen, setShopOpen] = useState(false)
+  const [categories, setCategories] = useState([])
+  const [searchTerm, setSearchTerm] = useState('')
   const shopRef = useRef(null)
   const ref = useRef(null)
   const navigate = useNavigate()
+
+  const { user, isAuthenticated, logout } = useAuth()
+  const { count: cartCount } = useCart()
+  const { count: wishlistCount } = useWishlist()
+
+  const avatarSrc = resolveMediaUrl(user?.profile_picture_url) || defaultAvatar
+  const displayName = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || user?.email || 'Guest'
 
   useEffect(() => {
     const onClick = (e) => {
@@ -24,6 +36,27 @@ export default function Navbar() {
     document.addEventListener('mousedown', onClick)
     return () => document.removeEventListener('mousedown', onClick)
   }, [])
+
+  useEffect(() => {
+    let active = true
+    catalogApi.listCategories({ page: 1, page_size: 12 })
+      .then((res) => { if (active && res?.items?.length) setCategories(res.items) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
+
+  function handleSearchSubmit(e) {
+    e.preventDefault()
+    const q = searchTerm.trim()
+    setPanel(null)
+    navigate(q ? `/category?search=${encodeURIComponent(q)}` : '/category')
+  }
+
+  async function handleLogout() {
+    setOpen(false)
+    await logout()
+    navigate('/login')
+  }
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-black/5 bg-white">
@@ -57,39 +90,43 @@ export default function Navbar() {
             {shopOpen && (
               <div
                 role="menu"
-                className="absolute left-0 top-[calc(100%+14px)] w-[160px] rounded-lg bg-white p-2 shadow-[0_4px_20px_rgba(0,0,0,0.12)]"
+                className="absolute left-0 top-[calc(100%+14px)] w-[180px] rounded-lg bg-white p-2 shadow-[0_4px_20px_rgba(0,0,0,0.12)]"
               >
                 {[
-                  { label: 'T-shirts', href: '/#top-selling' },
-                  { label: 'Shirts', href: '/#top-selling' },
-                  { label: 'Jeans', href: '/#top-selling' },
-                  { label: 'Shorts', href: '/#top-selling' },
+                  { label: 'All Products', to: '/category' },
+                  ...categories.map((c) => ({ label: c.name, to: `/category/${c.slug}` })),
                 ].map((item) => (
-                  <a
+                  <Link
                     key={item.label}
                     role="menuitem"
-                    href={item.href}
+                    to={item.to}
                     onClick={() => setShopOpen(false)}
                     className="block rounded-md px-3 py-2 text-[13px] text-black transition hover:bg-[#F0F0F0]"
                   >
                     {item.label}
-                  </a>
+                  </Link>
                 ))}
               </div>
             )}
           </div>
-          <a href="/#new-arrivals" className="transition hover:opacity-60">New Arrivals</a>
-          <a href="/#brands" className="transition hover:opacity-60">Brands</a>
+          <Link to="/new-arrivals" className="transition hover:opacity-60">New Arrivals</Link>
+          <Link to="/brands" className="transition hover:opacity-60">Brands</Link>
         </nav>
 
-        <label className="hidden h-[44px] flex-1 items-center gap-3 rounded-full bg-[#F0F0F0] px-4 md:flex">
-          <Search size={18} className="text-black/40" />
+        <form
+          onSubmit={handleSearchSubmit}
+          className="hidden h-[44px] flex-1 items-center gap-3 rounded-full bg-[#F0F0F0] px-4 md:flex"
+        >
+          <Search size={18} className="shrink-0 text-black/40" />
           <input
             type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Search for products..."
+            aria-label="Search for products"
             className="w-full bg-transparent text-[13px] text-black outline-none placeholder:text-black/40"
           />
-        </label>
+        </form>
 
         <div className="ml-auto flex items-center gap-4 md:ml-0">
           <button
@@ -101,72 +138,140 @@ export default function Navbar() {
           >
             <Search size={20} />
           </button>
-          <button type="button" className="relative" aria-label="Cart">
+
+          <Link to="/cart" className="relative" aria-label="Cart">
             <ShoppingCart size={20} />
-            <span className="absolute -right-2 -top-2 hidden h-[14px] min-w-[14px] items-center justify-center rounded-full bg-[#FF3333] px-1 text-[8px] font-semibold text-white md:flex">
-              2
-            </span>
-          </button>
-          <button type="button" aria-label="Wishlist" className="hidden sm:block">
+            {cartCount > 0 && (
+              <span className="absolute -right-2 -top-2 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-[#FF3333] px-1 text-[9px] font-semibold text-white">
+                {cartCount}
+              </span>
+            )}
+          </Link>
+
+          <Link to="/wishlist" aria-label="Wishlist" className="relative hidden sm:block">
             <Heart size={20} />
-          </button>
-          <div className="hidden md:block">
-            <NotificationBell />
-          </div>
+            {wishlistCount > 0 && (
+              <span className="absolute -right-2 -top-2 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-black px-1 text-[9px] font-semibold text-white">
+                {wishlistCount}
+              </span>
+            )}
+          </Link>
+
+          {isAuthenticated && (
+            <div className="hidden md:block">
+              <NotificationBell />
+            </div>
+          )}
 
           <div ref={ref} className="relative">
             <button
               type="button"
               onClick={() => setOpen((v) => !v)}
               aria-label="Account"
-              className="block md:h-8 md:w-8 md:overflow-hidden md:rounded-full md:ring-2 md:ring-[#bfe3f5]"
+              className="block cursor-pointer md:h-8 md:w-8 md:overflow-hidden md:rounded-full md:ring-2 md:ring-[#bfe3f5]"
             >
               <UserCircle size={24} className="md:hidden" />
-              <img src={defaultAvatar} alt="Profile" className="hidden h-full w-full object-cover md:block" />
+              <img src={avatarSrc} alt={displayName} className="hidden h-full w-full object-cover md:block" />
             </button>
 
             {open && (
-              <div className="absolute right-0 top-[calc(100%+10px)] w-[150px] rounded-lg bg-white p-3 shadow-[0_4px_20px_rgba(0,0,0,0.12)]">
-                <button
-                  type="button"
-                  onClick={() => setOpen(false)}
-                  className="flex w-full items-center gap-2 py-1.5 text-[11px] text-black hover:opacity-60"
-                >
-                  <UserCircle size={14} /> My Account
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/login')}
-                  className="flex w-full items-center gap-2 py-1.5 text-[11px] text-[#E5252A] hover:opacity-70"
-                >
-                  <LogOut size={14} /> Logout
-                </button>
+              <div className="absolute right-0 top-[calc(100%+10px)] w-[180px] rounded-lg bg-white p-3 shadow-[0_4px_20px_rgba(0,0,0,0.12)]">
+                {isAuthenticated ? (
+                  <>
+                    <div className="mb-2 border-b border-black/10 pb-2">
+                      <p className="truncate text-[12px] font-semibold text-black">{displayName}</p>
+                      <p className="truncate text-[10px] text-black/50">{user?.email}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false)
+                        navigate('/profile')
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 py-1.5 text-[12px] text-black hover:opacity-60"
+                    >
+                      <UserCircle size={14} /> My Account
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false)
+                        navigate('/profile/orders')
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 py-1.5 text-[12px] text-black hover:opacity-60"
+                    >
+                      <Package size={14} /> My Orders
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false)
+                        navigate('/wishlist')
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 py-1.5 text-[12px] text-black hover:opacity-60"
+                    >
+                      <Heart size={14} /> Wishlist
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="mt-1 flex w-full cursor-pointer items-center gap-2 border-t border-black/10 pt-2 text-[12px] text-[#E5252A] hover:opacity-70"
+                    >
+                      <LogOut size={14} /> Logout
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false)
+                        navigate('/login')
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 py-1.5 text-[12px] font-medium text-black hover:opacity-60"
+                    >
+                      <LogIn size={14} /> Login
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false)
+                        navigate('/signup')
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 py-1.5 text-[12px] text-black hover:opacity-60"
+                    >
+                      <UserCircle size={14} /> Create Account
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
         </div>
       </div>
 
-      {/* Mobile search panel */}
       {panel === 'search' && (
         <div className="border-t border-black/5 bg-white px-4 pb-5 pt-4 shadow-[0_12px_20px_-12px_rgba(0,0,0,0.15)] md:hidden">
-          <label className="flex h-[44px] items-center gap-3 rounded-full bg-[#F0F0F0] px-4">
+          <form onSubmit={handleSearchSubmit} className="flex h-[44px] items-center gap-3 rounded-full bg-[#F0F0F0] px-4">
             <Search size={18} className="text-black/40" />
             <input
               autoFocus
               type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search for products..."
               className="w-full bg-transparent text-[14px] text-black outline-none placeholder:text-black/40"
             />
-          </label>
+          </form>
         </div>
       )}
 
       <MobileSidebar
         isOpen={panel === 'menu'}
         onClose={() => setPanel(null)}
-        user={currentUser}
-        onLogout={() => navigate('/login')}
+        user={{ name: displayName, avatar: avatarSrc }}
+        isAuthenticated={isAuthenticated}
+        onLogout={handleLogout}
       />
     </header>
   )

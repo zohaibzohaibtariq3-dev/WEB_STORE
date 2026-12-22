@@ -1,9 +1,10 @@
+import { Link } from 'react-router-dom'
 import { dressStyles } from '../../data/homeData'
 
 function StyleCard({ style }) {
   return (
-    <a
-      href="#"
+    <Link
+      to={`/category/${style.id}`}
       className={`group relative block overflow-hidden rounded-[20px] bg-white md:h-full ${style.flex} ${style.ratio}`}
     >
       <span className="absolute left-5 top-4 z-10 text-[22px] font-bold leading-none text-black lg:left-9 lg:top-6 lg:text-[36px]">
@@ -20,7 +21,7 @@ function StyleCard({ style }) {
         }}
         className={`absolute max-w-none transition duration-300 group-hover:scale-105 max-md:-top-[26%] max-md:-right-[2%] max-md:h-[168%] max-md:w-[74%] max-md:object-cover max-md:[mask-image:linear-gradient(to_right,transparent,#000_22%)] ${style.mobilePos} md:left-[var(--l)] md:top-[var(--t)] md:h-auto md:w-[var(--w)]`}
       />
-    </a>
+    </Link>
   )
 }
 
